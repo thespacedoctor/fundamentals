@@ -14,18 +14,73 @@ os.environ["TERM"] = "vt100"
 
 # HOW LONG ``terminate`` AND ``join`` MAY TAKE BEFORE THE POOL IS ABANDONED, IN SECONDS
 POOL_TEARDOWN_TIMEOUT = 2.0
+# EXTRA TIME AFTER THAT FOR THE WORKER HANDLER TO STOP AND THE KILLED WORKERS TO BE REAPED
+POOL_KILL_GRACE = 0.5
 
 
-def _terminate_and_join(pool):
+def _terminate_and_join(pool, log):
     """Run ``terminate`` and ``join`` on a pool; the body of the teardown thread.
 
-    An error here is not swallowed: the thread's exception hook prints it.
+    An error is logged, because nothing can catch it on this thread.
     """
-    pool.terminate()
-    pool.join()
+    try:
+        pool.terminate()
+        pool.join()
+    except Exception as error:  # noqa: BLE001
+        log.error(f"Multiprocessing pool teardown failed: {error!r}")
 
 
-def _stop_pool(pool):
+def _wait_for_worker_handler(pool, giveUpAt):
+    """Wait, until ``giveUpAt``, for the pool's worker handler thread to stop.
+
+    The handler replaces any worker that exits while the pool runs. ``Pool.terminate`` tells
+    it to stop before it does anything else, so it normally stops at once.
+    """
+    import contextlib
+    import time
+
+    handler = getattr(pool, "_worker_handler", None)
+    if handler is None:
+        return
+    with contextlib.suppress(RuntimeError):
+        handler.join(max(0.0, giveUpAt - time.monotonic()))
+
+
+def _kill_survivors(pool, giveUpAt):
+    """Kill every worker of a pool that still runs, then reap them until ``giveUpAt``.
+
+    All kills come before any join. The pool's worker list is read twice, because a worker
+    handler that has not stopped may replace a killed worker. Errors from a worker that is
+    closed or already gone are ignored. A ``KeyboardInterrupt`` does not stop the pass: the
+    remaining workers are killed first and the interrupt is raised at the end.
+    """
+    import contextlib
+    import time
+
+    seen = []
+    interrupt = None
+    for _ in range(2):
+        for worker in list(getattr(pool, "_pool", [])):
+            if any(worker is other for other in seen):
+                continue
+            seen.append(worker)
+            try:
+                with contextlib.suppress(ValueError, ProcessLookupError, OSError):
+                    if worker.is_alive():
+                        worker.kill()
+            except KeyboardInterrupt as error:
+                interrupt = interrupt or error
+    for worker in seen:
+        try:
+            with contextlib.suppress(ValueError, ProcessLookupError, OSError):
+                worker.join(max(0.0, giveUpAt - time.monotonic()))
+        except KeyboardInterrupt as error:
+            interrupt = interrupt or error
+    if interrupt is not None:
+        raise interrupt
+
+
+def _stop_pool(pool, log):
     """Stop a pool without waiting on it for longer than ``POOL_TEARDOWN_TIMEOUT``.
 
     ``Pool.terminate`` can block for ever. The task handler thread of the pool may be
@@ -34,30 +89,52 @@ def _stop_pool(pool):
     reads, and ``terminate`` waits on that thread. A worker that is stopped halfway through
     sending a result can wedge the result handler thread in the same way.
 
-    The ``terminate`` runs on a daemon thread. If it is still running after the timeout, the
-    wedged handler threads are left behind (they cannot keep the interpreter alive) and every
-    worker that still runs is killed. A second Ctrl-C ends the wait at once and still kills
-    the workers.
+    The ``terminate`` runs on a daemon thread, and one ``time.monotonic`` deadline bounds the
+    wait for it. If it is still running then, the pool is abandoned: the wedged handler
+    threads and the pool's pipes stay until the interpreter exits (daemon threads cannot keep
+    it alive), a warning is logged, and every worker that still runs is killed. The kill
+    waits for the worker handler to stop first, so that it cannot start a replacement. If the
+    handler does not stop in ``POOL_KILL_GRACE``, a replacement started after the second look
+    at the worker list can survive.
+
+    A ``KeyboardInterrupt`` (a second Ctrl-C) ends the wait at once, still kills the workers,
+    and is raised at the end. No other error leaves this function.
     """
     import threading
+    import time
 
+    waitUntil = time.monotonic() + POOL_TEARDOWN_TIMEOUT
+    giveUpAt = waitUntil + POOL_KILL_GRACE
     stopper = threading.Thread(
         target=_terminate_and_join,
-        args=(pool,),
+        args=(pool, log),
         name="fmultiprocess-teardown",
         daemon=True,
     )
+    interrupt = None
     try:
         stopper.start()
-        stopper.join(POOL_TEARDOWN_TIMEOUT)
-    finally:
-        for worker in list(getattr(pool, "_pool", [])):
-            if worker.is_alive():
-                worker.kill()
-                worker.join(POOL_TEARDOWN_TIMEOUT)
+        stopper.join(max(0.0, waitUntil - time.monotonic()))
+        _wait_for_worker_handler(pool, giveUpAt)
+    except KeyboardInterrupt as error:
+        interrupt = error
+    except Exception as error:  # noqa: BLE001
+        log.error(f"Multiprocessing pool teardown could not be waited for: {error!r}")
+    try:
+        _kill_survivors(pool, giveUpAt)
+    except KeyboardInterrupt as error:
+        interrupt = interrupt or error
+    if stopper.is_alive():
+        log.warning(
+            "Multiprocessing pool teardown did not finish in "
+            f"{POOL_TEARDOWN_TIMEOUT} s; its workers were killed, but its handler threads "
+            "and pipes stay until the interpreter exits"
+        )
+    if interrupt is not None:
+        raise interrupt
 
 
-def _shut_down_pool(pool, isMapComplete):
+def _shut_down_pool(pool, isMapComplete, log):
     """Close the pool after a complete map and stop it after any other exit.
 
     An interrupt during the clean ``close`` and ``join`` also ends in a stop.
@@ -69,16 +146,20 @@ def _shut_down_pool(pool, isMapComplete):
 
     This runs in a ``finally`` block. If the teardown itself raises while a task error or
     timeout is in flight, the new error replaces the original, which survives only as its
-    ``__context__``.
+    ``__context__``. ``_stop_pool`` raises nothing but a second ``KeyboardInterrupt``.
+
+    This relies on ``Pool`` internals (``_pool``, ``_worker_handler``) that were checked
+    against ``multiprocess`` 0.70.16 on Python 3.12. A pool without them is still stopped, but
+    without the replacement-worker wait or the kill pass.
     """
     if not isMapComplete:
-        _stop_pool(pool)
+        _stop_pool(pool, log)
         return
     try:
         pool.close()
         pool.join()
     except BaseException:
-        _stop_pool(pool)
+        _stop_pool(pool, log)
         raise
 
 
@@ -242,7 +323,7 @@ def fmultiprocess(
             isMapComplete = True
         finally:
             if p is not None:
-                _shut_down_pool(p, isMapComplete)
+                _shut_down_pool(p, isMapComplete, log)
 
     else:
         resultArray = []

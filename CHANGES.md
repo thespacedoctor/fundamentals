@@ -4,7 +4,7 @@
 * **ENHANCEMENT:** CI skips the test and check workflows when a change touches only `CHANGES.md`.
 * **ENHANCEMENT:** CI also skips the test job when a push to a pull request only moved its base, meaning a merge from or rebase onto the base branch that leaves the pull request's own code diff unchanged, and the run on the previous head passed; the decision comes from the shared `change-scope` workflow in `thespacedoctor/reusable-workflows`.
 * **FIXED:** a batched insert with `replace=True` into a column whose name holds `%` no longer fails with pymysql 1.2.4 or later, which formats the `ON DUPLICATE KEY UPDATE` tail that earlier releases sent as it was.
-* **FIXED:** `fmultiprocess` no longer hangs in `Pool.terminate()` when Ctrl-C or a task error arrives while the pool's task handler is sending a task or a worker is sending a result: the pool is stopped on a daemon thread, and after 2 s the workers still running are killed and the call returns (soxspipe DY-2514)
+* **FIXED:** `fmultiprocess` no longer hangs in `Pool.terminate()` when Ctrl-C or a task error arrives while the pool's task handler is sending a task or a worker is sending a result: the pool is stopped on a daemon thread, and after 2 s (`POOL_TEARDOWN_TIMEOUT`) the workers still running are killed, a warning is logged and the call returns within 2.5 s; the blocked handler threads and pipes stay until the interpreter exits, and a second Ctrl-C ends the wait at once (soxspipe DY-2514)
 
 ## v3.0.1 - November 3, 2026
 

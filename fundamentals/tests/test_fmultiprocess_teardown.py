@@ -9,6 +9,7 @@ example under pytest-xdist) are never counted, so the file is safe to run in par
 
 import contextlib
 import gc
+import importlib
 import logging
 import os
 import signal
@@ -50,6 +51,20 @@ def task_that_sleeps(value):
 
 def task_that_doubles(value):
     return value * 2
+
+
+def communicate_or_fail(process, timeout, failMessage):
+    """Return ``(stdout, stderr)`` of a script, or kill its process group, reap it and fail."""
+    try:
+        return process.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGKILL)
+        process.communicate()
+        pytest.fail(failMessage)
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGKILL)
 
 
 @pytest.fixture
@@ -280,8 +295,11 @@ def test_fmultiprocess_terminates_the_pool_when_interrupted_during_clean_shutdow
     assert pool_workers.alive_after_grace() == []
 
 
+# THIS BLOCK STANDS IN FOR EVERY WEDGE, INCLUDING THE RESULT-HANDLER ONE (A WORKER STOPPED HALFWAY
+# THROUGH SENDING A LARGE RESULT). THAT ONE WAS REPRODUCED BY HAND WITH SIX WORKERS AND 150 MB
+# RESULTS, BUT IT DEPENDS ON TIMING AND NEEDS GIGABYTES, SO NO TEST PROVOKES IT FOR REAL
 def test_fmultiprocess_kills_the_workers_and_returns_when_terminate_does_not_return(
-    log, cyclic_gc_disabled, pool_workers, monkeypatch
+    log, cyclic_gc_disabled, pool_workers, monkeypatch, caplog
 ):
     import threading
 
@@ -303,7 +321,9 @@ def test_fmultiprocess_kills_the_workers_and_returns_when_terminate_does_not_ret
         sys.modules["fundamentals.fmultiprocess"], "POOL_TEARDOWN_TIMEOUT", 0.5
     )
     # A WATCHDOG FREES terminate, SO A REGRESSION FAILS THE TEST INSTEAD OF HANGING IT
-    threading.Timer(BLOCKED_TERMINATE_WATCHDOG_SECONDS, releaseTerminate.set).start()
+    watchdog = threading.Timer(BLOCKED_TERMINATE_WATCHDOG_SECONDS, releaseTerminate.set)
+    watchdog.daemon = True
+    watchdog.start()
     startTime = time.time()
 
     # ACT
@@ -319,12 +339,243 @@ def test_fmultiprocess_kills_the_workers_and_returns_when_terminate_does_not_ret
         elapsed = time.time() - startTime
         workersAlive = pool_workers.alive_after_grace()
     finally:
+        watchdog.cancel()
         releaseTerminate.set()
 
     # ASSERT: THE CALL RETURNED WHILE terminate WAS STILL BLOCKED, AND THE WORKERS WERE KILLED
+    assert any("until the interpreter exits" in r.getMessage() for r in caplog.records)
     assert len(pool_workers.pools) == 1
     assert elapsed < BLOCKED_TERMINATE_WATCHDOG_SECONDS / 2
     assert workersAlive == []
+
+
+# ---------------------------------------------------------------------------------------------
+# _stop_pool ON A FAKE POOL: THE TIME BOUND, THE KILL PASS AND THE REPLACEMENT RACE
+# ---------------------------------------------------------------------------------------------
+
+# SHORT LIMITS FOR THE FAKE-POOL TESTS, PATCHED OVER THE MODULE CONSTANTS
+FAKE_TEARDOWN_TIMEOUT = 0.4
+FAKE_KILL_GRACE = 0.3
+FAKE_BOUND_MARGIN = 0.4
+
+
+class FakeWorker:
+    """A pool worker that records its calls and can fail or refuse to die."""
+
+    def __init__(self, name, events, isStuck=False, aliveError=None, killError=None):
+        self.name = name
+        self.events = events
+        self.isStuck = isStuck
+        self.aliveError = aliveError
+        self.killError = killError
+        self.isKilled = False
+
+    def is_alive(self):
+        if self.aliveError is not None:
+            raise self.aliveError
+        return self.isStuck or not self.isKilled
+
+    def kill(self):
+        self.events.append(("kill", self.name))
+        if self.killError is not None:
+            raise self.killError
+        self.isKilled = True
+
+    def join(self, timeout=None):
+        self.events.append(("join", self.name))
+        if self.isStuck and timeout:
+            time.sleep(timeout)
+
+
+class FakePool:
+    """A pool whose ``terminate`` blocks until released, as a wedged ``Pool.terminate`` does."""
+
+    def __init__(self, workers, workerHandler=None, terminateError=None):
+        import threading
+
+        self._pool = workers
+        self._worker_handler = workerHandler
+        self.release = threading.Event()
+        self.terminateError = terminateError
+
+    def terminate(self):
+        if self.terminateError is not None:
+            raise self.terminateError
+        self.release.wait()
+
+    def join(self):
+        pass
+
+
+@pytest.fixture
+def stop_pool(monkeypatch):
+    """Return ``_stop_pool`` with short limits, and free every fake pool it left blocked."""
+    import importlib
+
+    module = importlib.import_module("fundamentals.fmultiprocess")
+    monkeypatch.setattr(module, "POOL_TEARDOWN_TIMEOUT", FAKE_TEARDOWN_TIMEOUT)
+    monkeypatch.setattr(module, "POOL_KILL_GRACE", FAKE_KILL_GRACE)
+    pools = []
+
+    def run(pool, log):
+        pools.append(pool)
+        return module._stop_pool(pool, log)
+
+    yield run
+    for pool in pools:
+        pool.release.set()
+
+
+def test_stop_pool_bounds_the_whole_teardown_when_workers_do_not_die(log, stop_pool):
+    # ARRANGE: FIVE WORKERS THAT NEVER EXIT, AND A BLOCKED terminate
+    events = []
+    workers = [FakeWorker(f"w{i}", events, isStuck=True) for i in range(5)]
+    pool = FakePool(workers)
+    startTime = time.monotonic()
+
+    # ACT
+    stop_pool(pool, log)
+    elapsed = time.monotonic() - startTime
+
+    # ASSERT: ONE DEADLINE FOR ALL OF IT, NOT ONE JOIN TIMEOUT PER WORKER
+    assert elapsed < FAKE_TEARDOWN_TIMEOUT + FAKE_KILL_GRACE + FAKE_BOUND_MARGIN
+
+
+def test_stop_pool_kills_every_worker_before_it_joins_any(log, stop_pool):
+    # ARRANGE
+    events = []
+    workers = [FakeWorker(f"w{i}", events) for i in range(3)]
+
+    # ACT
+    stop_pool(FakePool(workers), log)
+
+    # ASSERT
+    kinds = [kind for kind, _ in events]
+    assert kinds.count("kill") == 3
+    assert kinds.index("join") > max(
+        i for i, kind in enumerate(kinds) if kind == "kill"
+    )
+
+
+def test_stop_pool_skips_workers_that_cannot_be_probed_or_killed(log, stop_pool):
+    # ARRANGE: THREE WORKERS FAIL IN THE WAYS A CLOSED OR REAPED PROCESS DOES
+    events = []
+    workers = [
+        FakeWorker("closed", events, aliveError=ValueError("process object is closed")),
+        FakeWorker("gone", events, killError=ProcessLookupError()),
+        FakeWorker("denied", events, killError=OSError("no such process")),
+        FakeWorker("healthy", events),
+    ]
+
+    # ACT
+    stop_pool(FakePool(workers), log)
+
+    # ASSERT: NO ERROR ESCAPED, AND THE HEALTHY WORKER WAS STILL KILLED
+    assert ("kill", "healthy") in events
+
+
+def test_stop_pool_kills_the_rest_and_re_raises_an_interrupt_during_the_kill_pass(
+    log, stop_pool
+):
+    # ARRANGE: A SECOND CTRL-C ARRIVES WHILE THE FIRST WORKER IS PROBED
+    events = []
+    workers = [
+        FakeWorker("interrupted", events, aliveError=KeyboardInterrupt()),
+        FakeWorker("second", events),
+        FakeWorker("third", events),
+    ]
+
+    # ACT
+    with pytest.raises(KeyboardInterrupt):
+        stop_pool(FakePool(workers), log)
+
+    # ASSERT
+    assert ("kill", "second") in events
+    assert ("kill", "third") in events
+
+
+def test_stop_pool_waits_for_the_worker_handler_and_kills_its_replacement(
+    log, stop_pool
+):
+    import threading
+
+    # ARRANGE: THE WORKER HANDLER STILL RUNS WHEN TEARDOWN STARTS, AND STARTS A REPLACEMENT AS IT EXITS
+    events = []
+    workers = [FakeWorker("original", events)]
+    replacement = FakeWorker("replacement", events)
+
+    def handlerBody():
+        time.sleep(0.1)
+        workers.append(replacement)
+
+    handler = threading.Thread(target=handlerBody, daemon=True)
+    handler.start()
+
+    pool = FakePool(workers, workerHandler=handler)
+    # terminate RETURNS AT ONCE, SO ONLY THE WAIT FOR THE HANDLER KEEPS THE KILL PASS BACK
+    pool.release.set()
+
+    # ACT
+    stop_pool(pool, log)
+
+    # ASSERT
+    assert ("kill", "replacement") in events
+
+
+def test_stop_pool_kills_a_replacement_that_appears_while_it_kills(log, stop_pool):
+    import threading
+
+    # ARRANGE: THE WORKER HANDLER NEVER STOPS, AND REPLACES A WORKER AS SOON AS IT IS KILLED
+    events = []
+    workers = []
+    replacement = FakeWorker("replacement", events)
+    original = FakeWorker("original", events)
+
+    def killAndReplace():
+        events.append(("kill", "original"))
+        original.isKilled = True
+        workers.append(replacement)
+
+    original.kill = killAndReplace
+    workers.append(original)
+    handlerRelease = threading.Event()
+    handler = threading.Thread(target=handlerRelease.wait, daemon=True)
+    handler.start()
+
+    # ACT
+    try:
+        stop_pool(FakePool(workers, workerHandler=handler), log)
+    finally:
+        handlerRelease.set()
+
+    # ASSERT
+    assert ("kill", "replacement") in events
+
+
+def test_stop_pool_logs_a_warning_when_it_abandons_the_pool(log, stop_pool, caplog):
+    # ARRANGE
+    pool = FakePool([])
+
+    # ACT
+    with caplog.at_level(logging.WARNING, logger=log.name):
+        stop_pool(pool, log)
+
+    # ASSERT
+    messages = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert any("until the interpreter exits" in message for message in messages)
+
+
+def test_stop_pool_logs_an_error_when_terminate_raises(log, stop_pool, caplog):
+    # ARRANGE
+    pool = FakePool([], terminateError=RuntimeError("synthetic terminate failure"))
+
+    # ACT
+    with caplog.at_level(logging.ERROR, logger=log.name):
+        stop_pool(pool, log)
+
+    # ASSERT: THE ERROR IS LOGGED AND DOES NOT ESCAPE
+    errors = [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR]
+    assert any("synthetic terminate failure" in message for message in errors)
 
 
 INTERRUPT_SCRIPT = textwrap.dedent(
@@ -395,15 +646,11 @@ def test_fmultiprocess_tears_the_pool_down_and_returns_on_keyboard_interrupt(
     )
 
     # ACT
-    try:
-        stdout, stderr = process.communicate(timeout=SUBPROCESS_HARD_TIMEOUT_SECONDS)
-    except subprocess.TimeoutExpired:
-        os.killpg(process.pid, signal.SIGKILL)
-        process.communicate()
-        pytest.fail("fmultiprocess hung after KeyboardInterrupt")
-    finally:
-        with contextlib.suppress(ProcessLookupError):
-            os.killpg(process.pid, signal.SIGKILL)
+    stdout, stderr = communicate_or_fail(
+        process,
+        SUBPROCESS_HARD_TIMEOUT_SECONDS,
+        "fmultiprocess hung after KeyboardInterrupt",
+    )
 
     # ASSERT: CONTROL RETURNED, THE INTERPRETER EXITED CLEANLY AND NO WORKER SURVIVED
     assert process.returncode == 0, stderr
@@ -436,6 +683,9 @@ DISPATCH_INTERRUPT_SCRIPT = textwrap.dedent(
         # THE PICKLE IS SLOW AND LARGER THAN A PIPE BUFFER, AS THE OBJECT OF A REAL RECIPE IS
         def __getstate__(self):
             STATE["picklings"] += 1
+            if STATE["picklings"] == 1:
+                # THE POOL EXISTS AND ITS WORKERS ARE FORKED, SO THE THREAD STARTS HERE, NOT BEFORE
+                threading.Thread(target=interrupt_inside_a_pickling, daemon=True).start()
             time.sleep(PICKLE_SECONDS)
             return dict(payload=bytes(PAYLOAD_BYTES))
 
@@ -455,7 +705,6 @@ DISPATCH_INTERRUPT_SCRIPT = textwrap.dedent(
 
     if __name__ == "__main__":
         log = logging.getLogger("dispatch_interrupt_script")
-        threading.Thread(target=interrupt_inside_a_pickling, daemon=True).start()
         try:
             fmultiprocess(
                 log=log,
@@ -475,8 +724,14 @@ DISPATCH_INTERRUPT_SCRIPT = textwrap.dedent(
     """
 ).format(longTask=LONG_TASK_SECONDS)
 
-# THE TIME A CTRL-C MAY TAKE, FROM THE SIGNAL TO THE EXIT OF THE INTERPRETER
-INTERRUPT_EXIT_LIMIT_SECONDS = 5.0
+# THE TIME A CTRL-C MAY TAKE, FROM THE SIGNAL TO THE EXIT OF THE INTERPRETER: THE TEARDOWN BOUND
+# PLUS A MARGIN FOR THE INTERPRETER SHUTDOWN AND A BUSY CI MACHINE
+INTERRUPT_EXIT_MARGIN_SECONDS = 2.0
+INTERRUPT_EXIT_LIMIT_SECONDS = (
+    importlib.import_module("fundamentals.fmultiprocess").POOL_TEARDOWN_TIMEOUT
+    + importlib.import_module("fundamentals.fmultiprocess").POOL_KILL_GRACE
+    + INTERRUPT_EXIT_MARGIN_SECONDS
+)
 DISPATCH_HARD_TIMEOUT_SECONDS = 30
 
 
@@ -497,15 +752,11 @@ def test_fmultiprocess_exits_promptly_on_keyboard_interrupt_while_it_is_sending_
     )
 
     # ACT
-    try:
-        stdout, stderr = process.communicate(timeout=DISPATCH_HARD_TIMEOUT_SECONDS)
-    except subprocess.TimeoutExpired:
-        os.killpg(process.pid, signal.SIGKILL)
-        process.communicate()
-        pytest.fail("fmultiprocess hung in pool teardown after KeyboardInterrupt")
-    finally:
-        with contextlib.suppress(ProcessLookupError):
-            os.killpg(process.pid, signal.SIGKILL)
+    stdout, stderr = communicate_or_fail(
+        process,
+        DISPATCH_HARD_TIMEOUT_SECONDS,
+        "fmultiprocess hung in pool teardown after KeyboardInterrupt",
+    )
     exitedAt = time.time()
 
     # ASSERT: THE INTERRUPT ENDED THE CALL AND THE INTERPRETER QUICKLY, AND NO WORKER SURVIVED
