@@ -12,27 +12,73 @@ import os
 os.environ["TERM"] = "vt100"
 
 
+# HOW LONG ``terminate`` AND ``join`` MAY TAKE BEFORE THE POOL IS ABANDONED, IN SECONDS
+POOL_TEARDOWN_TIMEOUT = 2.0
+
+
+def _terminate_and_join(pool):
+    """Run ``terminate`` and ``join`` on a pool; the body of the teardown thread.
+
+    An error here is not swallowed: the thread's exception hook prints it.
+    """
+    pool.terminate()
+    pool.join()
+
+
+def _stop_pool(pool):
+    """Stop a pool without waiting on it for longer than ``POOL_TEARDOWN_TIMEOUT``.
+
+    ``Pool.terminate`` can block for ever. The task handler thread of the pool may be
+    pickling a task for busy workers when ``terminate`` starts: ``terminate`` finds the pipe
+    empty and stops draining it, the handler then blocks writing into a pipe that nobody
+    reads, and ``terminate`` waits on that thread. A worker that is stopped halfway through
+    sending a result can wedge the result handler thread in the same way.
+
+    The ``terminate`` runs on a daemon thread. If it is still running after the timeout, the
+    wedged handler threads are left behind (they cannot keep the interpreter alive) and every
+    worker that still runs is killed. A second Ctrl-C ends the wait at once and still kills
+    the workers.
+    """
+    import threading
+
+    stopper = threading.Thread(
+        target=_terminate_and_join,
+        args=(pool,),
+        name="fmultiprocess-teardown",
+        daemon=True,
+    )
+    try:
+        stopper.start()
+        stopper.join(POOL_TEARDOWN_TIMEOUT)
+    finally:
+        for worker in list(getattr(pool, "_pool", [])):
+            if worker.is_alive():
+                worker.kill()
+                worker.join(POOL_TEARDOWN_TIMEOUT)
+
+
 def _shut_down_pool(pool, isMapComplete):
-    """Close the pool after a complete map and terminate it after any other exit.
+    """Close the pool after a complete map and stop it after any other exit.
 
-    An interrupt during the clean ``close`` and ``join`` also ends in ``terminate`` and ``join``.
+    An interrupt during the clean ``close`` and ``join`` also ends in a stop.
 
-    Accepted residual risks: a ``KeyboardInterrupt`` while ``Pool`` is being constructed, or a
-    second Ctrl-C during this teardown, can still leave workers running.
+    Accepted residual risks: a ``KeyboardInterrupt`` while ``Pool`` is being constructed can
+    still leave workers running. When the pool cannot be stopped within
+    ``POOL_TEARDOWN_TIMEOUT`` (see ``_stop_pool``), the call returns and leaves two or three
+    blocked daemon threads of the pool behind.
 
     This runs in a ``finally`` block. If the teardown itself raises while a task error or
     timeout is in flight, the new error replaces the original, which survives only as its
     ``__context__``.
     """
+    if not isMapComplete:
+        _stop_pool(pool)
+        return
     try:
-        if isMapComplete:
-            pool.close()
-        else:
-            pool.terminate()
+        pool.close()
         pool.join()
     except BaseException:
-        pool.terminate()
-        pool.join()
+        _stop_pool(pool)
         raise
 
 

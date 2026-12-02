@@ -27,6 +27,8 @@ WORKER_EXIT_GRACE_SECONDS = 5.0
 FAILING_TASK_INPUT = 3
 # A TASK THAT OUTLASTS ANY TIMEOUT USED HERE
 LONG_TASK_SECONDS = 60
+# HOW LONG A BLOCKED terminate IS HELD IN THE TEST THAT BLOCKS IT, BEFORE A WATCHDOG FREES IT
+BLOCKED_TERMINATE_WATCHDOG_SECONDS = 10
 # HARD LIMIT FOR THE SUBPROCESS TESTS, SO A HANG FAILS THE TEST RATHER THAN THE SUITE
 SUBPROCESS_HARD_TIMEOUT_SECONDS = 60
 
@@ -278,6 +280,53 @@ def test_fmultiprocess_terminates_the_pool_when_interrupted_during_clean_shutdow
     assert pool_workers.alive_after_grace() == []
 
 
+def test_fmultiprocess_kills_the_workers_and_returns_when_terminate_does_not_return(
+    log, cyclic_gc_disabled, pool_workers, monkeypatch
+):
+    import threading
+
+    from fundamentals import fmultiprocess
+
+    # ARRANGE: Pool.terminate BLOCKS BEFORE IT STOPS THE WORKERS, AS IT DOES WHEN THE POOL'S
+    # TASK HANDLER IS WEDGED ON A FULL PIPE
+    releaseTerminate = threading.Event()
+    originalHelp = pool_module.Pool._help_stuff_finish
+
+    def blockedHelp(*args):
+        releaseTerminate.wait()
+        originalHelp(*args)
+
+    monkeypatch.setattr(
+        pool_module.Pool, "_help_stuff_finish", staticmethod(blockedHelp)
+    )
+    monkeypatch.setattr(
+        sys.modules["fundamentals.fmultiprocess"], "POOL_TEARDOWN_TIMEOUT", 0.5
+    )
+    # A WATCHDOG FREES terminate, SO A REGRESSION FAILS THE TEST INSTEAD OF HANGING IT
+    threading.Timer(BLOCKED_TERMINATE_WATCHDOG_SECONDS, releaseTerminate.set).start()
+    startTime = time.time()
+
+    # ACT
+    try:
+        with pytest.raises(multiprocess.TimeoutError):
+            fmultiprocess(
+                log=log,
+                function=task_that_sleeps,
+                inputArray=[1, 2],
+                poolSize=2,
+                timeout=1,
+            )
+        elapsed = time.time() - startTime
+        workersAlive = pool_workers.alive_after_grace()
+    finally:
+        releaseTerminate.set()
+
+    # ASSERT: THE CALL RETURNED WHILE terminate WAS STILL BLOCKED, AND THE WORKERS WERE KILLED
+    assert len(pool_workers.pools) == 1
+    assert elapsed < BLOCKED_TERMINATE_WATCHDOG_SECONDS / 2
+    assert workersAlive == []
+
+
 INTERRUPT_SCRIPT = textwrap.dedent(
     """
     import logging
@@ -360,3 +409,108 @@ def test_fmultiprocess_tears_the_pool_down_and_returns_on_keyboard_interrupt(
     assert process.returncode == 0, stderr
     assert "INTERRUPTED" in stdout, stdout + stderr
     assert "LIVE_CHILDREN=0" in stdout, stdout + stderr
+
+
+DISPATCH_INTERRUPT_SCRIPT = textwrap.dedent(
+    """
+    import logging
+    import os
+    import signal
+    import threading
+    import time
+
+    import psutil
+
+    from fundamentals import fmultiprocess
+
+    LONG_TASK_SECONDS = {longTask}
+    PICKLE_SECONDS = 0.8
+    PICKLE_WINDOW_NUMBER = 3
+    INTO_THE_WINDOW_SECONDS = 0.3
+    PAYLOAD_BYTES = 4 * 10**6
+    STATE = dict(picklings=0)
+
+
+    class Dispatcher:
+        # THE POOL PICKLES THIS OBJECT AGAIN FOR EVERY TASK IT SENDS, ON ITS TASK-HANDLER THREAD.
+        # THE PICKLE IS SLOW AND LARGER THAN A PIPE BUFFER, AS THE OBJECT OF A REAL RECIPE IS
+        def __getstate__(self):
+            STATE["picklings"] += 1
+            time.sleep(PICKLE_SECONDS)
+            return dict(payload=bytes(PAYLOAD_BYTES))
+
+        def run(self, value):
+            time.sleep(LONG_TASK_SECONDS)
+            return value
+
+
+    def interrupt_inside_a_pickling():
+        # BOTH WORKERS ARE BUSY BY NOW, SO THE TASK HANDLER IS PICKLING A TASK NOBODY IS READING
+        while STATE["picklings"] < PICKLE_WINDOW_NUMBER:
+            time.sleep(0.01)
+        time.sleep(INTO_THE_WINDOW_SECONDS)
+        print("SIGINT_SENT_AT=%f" % time.time(), flush=True)
+        os.kill(os.getpid(), signal.SIGINT)
+
+
+    if __name__ == "__main__":
+        log = logging.getLogger("dispatch_interrupt_script")
+        threading.Thread(target=interrupt_inside_a_pickling, daemon=True).start()
+        try:
+            fmultiprocess(
+                log=log,
+                function=Dispatcher().run,
+                inputArray=list(range(6)),
+                poolSize=2,
+                timeout=3600,
+            )
+        except KeyboardInterrupt:
+            print("INTERRUPTED", flush=True)
+        children = [
+            c for c in psutil.Process().children(recursive=True)
+            if c.is_running() and c.status() != psutil.STATUS_ZOMBIE
+            and not any("resource_tracker" in part for part in c.cmdline())
+        ]
+        print("LIVE_CHILDREN=%d" % len(children), flush=True)
+    """
+).format(longTask=LONG_TASK_SECONDS)
+
+# THE TIME A CTRL-C MAY TAKE, FROM THE SIGNAL TO THE EXIT OF THE INTERPRETER
+INTERRUPT_EXIT_LIMIT_SECONDS = 5.0
+DISPATCH_HARD_TIMEOUT_SECONDS = 30
+
+
+def test_fmultiprocess_exits_promptly_on_keyboard_interrupt_while_it_is_sending_tasks(
+    tmp_path,
+):
+    # ARRANGE: THE SIGNAL LANDS WHILE THE POOL'S TASK HANDLER IS PICKLING A TASK FOR BUSY WORKERS
+    scriptPath = tmp_path / "dispatch_interrupt_script.py"
+    scriptPath.write_text(DISPATCH_INTERRUPT_SCRIPT)
+    env = dict(os.environ, PYTHONPATH=PACKAGE_ROOT)
+    process = subprocess.Popen(
+        [sys.executable, str(scriptPath)],
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+
+    # ACT
+    try:
+        stdout, stderr = process.communicate(timeout=DISPATCH_HARD_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired:
+        os.killpg(process.pid, signal.SIGKILL)
+        process.communicate()
+        pytest.fail("fmultiprocess hung in pool teardown after KeyboardInterrupt")
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGKILL)
+    exitedAt = time.time()
+
+    # ASSERT: THE INTERRUPT ENDED THE CALL AND THE INTERPRETER QUICKLY, AND NO WORKER SURVIVED
+    assert process.returncode == 0, stderr
+    assert "INTERRUPTED" in stdout, stdout + stderr
+    assert "LIVE_CHILDREN=0" in stdout, stdout + stderr
+    sentAt = float(stdout.split("SIGINT_SENT_AT=")[1].split()[0])
+    assert exitedAt - sentAt < INTERRUPT_EXIT_LIMIT_SECONDS
