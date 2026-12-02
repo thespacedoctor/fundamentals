@@ -1,5 +1,7 @@
 # Release Notes
 
+## v3.0.2 - December 2, 2026
+
 * **ENHANCEMENT:** fundamentals now requires Python 3.12 or later, to match the conda-forge package; the Read the Docs build also uses Python 3.12
 * **ENHANCEMENT:** CI skips the test and check workflows when a change touches only `CHANGES.md`.
 * **ENHANCEMENT:** CI also skips the test job when a push to a pull request only moved its base, meaning a merge from or rebase onto the base branch that leaves the pull request's own code diff unchanged, and the run on the previous head passed; the decision comes from the shared `change-scope` workflow in `thespacedoctor/reusable-workflows`.
