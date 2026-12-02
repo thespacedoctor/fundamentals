@@ -16,11 +16,15 @@ import signal
 import subprocess
 import sys
 import textwrap
+import threading
 import time
+from types import SimpleNamespace
 
 import multiprocess
 import multiprocess.pool as pool_module
 import pytest
+
+fmultiprocess_module = importlib.import_module("fundamentals.fmultiprocess")
 
 # HOW LONG A POOL WORKER GETS TO EXIT ON ITS OWN BEFORE IT COUNTS AS LEAKED
 WORKER_EXIT_GRACE_SECONDS = 5.0
@@ -301,8 +305,6 @@ def test_fmultiprocess_terminates_the_pool_when_interrupted_during_clean_shutdow
 def test_fmultiprocess_kills_the_workers_and_returns_when_terminate_does_not_return(
     log, cyclic_gc_disabled, pool_workers, monkeypatch, caplog
 ):
-    import threading
-
     from fundamentals import fmultiprocess
 
     # ARRANGE: Pool.terminate BLOCKS BEFORE IT STOPS THE WORKERS, AS IT DOES WHEN THE POOL'S
@@ -360,19 +362,32 @@ FAKE_BOUND_MARGIN = 0.4
 
 
 class FakeWorker:
-    """A pool worker that records its calls and can fail or refuse to die."""
+    """A pool worker that records its calls and can fail or refuse to die.
 
-    def __init__(self, name, events, isStuck=False, aliveError=None, killError=None):
+    ``aliveError`` is raised by the first ``is_alive`` call only, as an interrupt would be.
+    """
+
+    def __init__(
+        self,
+        name,
+        events,
+        isStuck=False,
+        aliveError=None,
+        killError=None,
+        joinError=None,
+    ):
         self.name = name
         self.events = events
         self.isStuck = isStuck
         self.aliveError = aliveError
         self.killError = killError
+        self.joinError = joinError
         self.isKilled = False
 
     def is_alive(self):
         if self.aliveError is not None:
-            raise self.aliveError
+            error, self.aliveError = self.aliveError, None
+            raise error
         return self.isStuck or not self.isKilled
 
     def kill(self):
@@ -383,6 +398,9 @@ class FakeWorker:
 
     def join(self, timeout=None):
         self.events.append(("join", self.name))
+        if self.joinError is not None:
+            error, self.joinError = self.joinError, None
+            raise error
         if self.isStuck and timeout:
             time.sleep(timeout)
 
@@ -391,8 +409,6 @@ class FakePool:
     """A pool whose ``terminate`` blocks until released, as a wedged ``Pool.terminate`` does."""
 
     def __init__(self, workers, workerHandler=None, terminateError=None):
-        import threading
-
         self._pool = workers
         self._worker_handler = workerHandler
         self.release = threading.Event()
@@ -410,9 +426,7 @@ class FakePool:
 @pytest.fixture
 def stop_pool(monkeypatch):
     """Return ``_stop_pool`` with short limits, and free every fake pool it left blocked."""
-    import importlib
-
-    module = importlib.import_module("fundamentals.fmultiprocess")
+    module = fmultiprocess_module
     monkeypatch.setattr(module, "POOL_TEARDOWN_TIMEOUT", FAKE_TEARDOWN_TIMEOUT)
     monkeypatch.setattr(module, "POOL_KILL_GRACE", FAKE_KILL_GRACE)
     pools = []
@@ -457,27 +471,49 @@ def test_stop_pool_kills_every_worker_before_it_joins_any(log, stop_pool):
     )
 
 
-def test_stop_pool_skips_workers_that_cannot_be_probed_or_killed(log, stop_pool):
-    # ARRANGE: THREE WORKERS FAIL IN THE WAYS A CLOSED OR REAPED PROCESS DOES
+def test_stop_pool_skips_workers_that_are_closed_or_gone(log, stop_pool, caplog):
+    # ARRANGE: TWO WORKERS FAIL IN THE WAYS A CLOSED OR REAPED PROCESS DOES
     events = []
     workers = [
         FakeWorker("closed", events, aliveError=ValueError("process object is closed")),
         FakeWorker("gone", events, killError=ProcessLookupError()),
-        FakeWorker("denied", events, killError=OSError("no such process")),
         FakeWorker("healthy", events),
     ]
 
     # ACT
-    stop_pool(FakePool(workers), log)
+    with caplog.at_level(logging.WARNING, logger=log.name):
+        stop_pool(FakePool(workers), log)
 
-    # ASSERT: NO ERROR ESCAPED, AND THE HEALTHY WORKER WAS STILL KILLED
+    # ASSERT: NO ERROR ESCAPED, THE HEALTHY WORKER WAS KILLED, AND THE EXPECTED ERRORS ARE NOT LOGGED
     assert ("kill", "healthy") in events
+    assert not any("closed" in r.getMessage() for r in caplog.records)
 
 
-def test_stop_pool_kills_the_rest_and_re_raises_an_interrupt_during_the_kill_pass(
-    log, stop_pool
+@pytest.mark.parametrize(
+    "killError",
+    [PermissionError("not allowed"), RuntimeError("synthetic kill failure")],
+)
+def test_stop_pool_logs_a_worker_that_cannot_be_killed_and_kills_the_rest(
+    log, stop_pool, caplog, killError
 ):
-    # ARRANGE: A SECOND CTRL-C ARRIVES WHILE THE FIRST WORKER IS PROBED
+    # ARRANGE
+    events = []
+    workers = [
+        FakeWorker("failing", events, killError=killError),
+        FakeWorker("healthy", events),
+    ]
+
+    # ACT
+    with caplog.at_level(logging.WARNING, logger=log.name):
+        stop_pool(FakePool(workers), log)
+
+    # ASSERT: THE FAILURE IS LOGGED, DOES NOT ESCAPE, AND THE NEXT WORKER IS STILL KILLED
+    assert ("kill", "healthy") in events
+    assert any(str(killError) in r.getMessage() for r in caplog.records)
+
+
+def test_stop_pool_retries_a_worker_that_was_interrupted_while_probed(log, stop_pool):
+    # ARRANGE: A SECOND CTRL-C ARRIVES WHILE THE FIRST WORKER IS PROBED, ONCE
     events = []
     workers = [
         FakeWorker("interrupted", events, aliveError=KeyboardInterrupt()),
@@ -489,16 +525,120 @@ def test_stop_pool_kills_the_rest_and_re_raises_an_interrupt_during_the_kill_pas
     with pytest.raises(KeyboardInterrupt):
         stop_pool(FakePool(workers), log)
 
-    # ASSERT
+    # ASSERT: THE INTERRUPTED WORKER WAS KILLED ON THE RETRY, AND SO WERE THE OTHERS
+    assert ("kill", "interrupted") in events
     assert ("kill", "second") in events
     assert ("kill", "third") in events
+
+
+def test_stop_pool_kills_the_workers_and_re_raises_an_interrupt_from_the_stopper_wait(
+    log, stop_pool, monkeypatch
+):
+    # ARRANGE: THE WAIT FOR THE TEARDOWN THREAD IS INTERRUPTED
+    class InterruptedStopper(threading.Thread):
+        def join(self, timeout=None):
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(
+        fmultiprocess_module, "threading", SimpleNamespace(Thread=InterruptedStopper)
+    )
+    events = []
+    workers = [FakeWorker("first", events), FakeWorker("second", events)]
+
+    # ACT
+    with pytest.raises(KeyboardInterrupt):
+        stop_pool(FakePool(workers), log)
+
+    # ASSERT
+    assert ("kill", "first") in events
+    assert ("kill", "second") in events
+
+
+def test_stop_pool_kills_the_workers_and_re_raises_an_interrupt_from_the_handler_wait(
+    log, stop_pool
+):
+    # ARRANGE: THE WAIT FOR THE WORKER HANDLER IS INTERRUPTED
+    class InterruptedHandler:
+        def join(self, timeout=None):
+            raise KeyboardInterrupt
+
+    events = []
+    workers = [FakeWorker("first", events), FakeWorker("second", events)]
+    pool = FakePool(workers, workerHandler=InterruptedHandler())
+    pool.release.set()
+
+    # ACT
+    with pytest.raises(KeyboardInterrupt):
+        stop_pool(pool, log)
+
+    # ASSERT
+    assert ("kill", "first") in events
+    assert ("kill", "second") in events
+
+
+def test_stop_pool_joins_the_other_workers_and_re_raises_an_interrupt_from_a_join(
+    log, stop_pool
+):
+    # ARRANGE: A SECOND CTRL-C ARRIVES WHILE THE FIRST KILLED WORKER IS JOINED
+    events = []
+    workers = [
+        FakeWorker("interrupted", events, joinError=KeyboardInterrupt()),
+        FakeWorker("second", events),
+    ]
+    pool = FakePool(workers)
+    pool.release.set()
+
+    # ACT
+    with pytest.raises(KeyboardInterrupt):
+        stop_pool(pool, log)
+
+    # ASSERT
+    assert ("join", "second") in events
+
+
+def test_stop_pool_warns_when_the_pool_lacks_the_internals_it_relies_on(
+    log, stop_pool, caplog
+):
+    # ARRANGE: AN OBJECT WITH NEITHER _pool NOR _worker_handler
+    class BarePool:
+        release = threading.Event()
+
+        def terminate(self):
+            pass
+
+        def join(self):
+            pass
+
+    # ACT
+    with caplog.at_level(logging.WARNING, logger=log.name):
+        stop_pool(BarePool(), log)
+
+    # ASSERT
+    messages = [r.getMessage() for r in caplog.records]
+    assert any("_pool" in message for message in messages)
+    assert any("_worker_handler" in message for message in messages)
+
+
+def test_a_real_multiprocess_pool_has_the_internals_the_teardown_relies_on():
+    # ARRANGE
+    pool = multiprocess.Pool(1)
+
+    # ACT
+    try:
+        hasWorkers = isinstance(getattr(pool, "_pool", None), list)
+        hasHandler = hasattr(pool._worker_handler, "join")
+    finally:
+        pool.terminate()
+        pool.join()
+
+    # ASSERT
+    assert hasWorkers
+    assert hasHandler
 
 
 def test_stop_pool_waits_for_the_worker_handler_and_kills_its_replacement(
     log, stop_pool
 ):
-    import threading
-
     # ARRANGE: THE WORKER HANDLER STILL RUNS WHEN TEARDOWN STARTS, AND STARTS A REPLACEMENT AS IT EXITS
     events = []
     workers = [FakeWorker("original", events)]
@@ -523,8 +663,6 @@ def test_stop_pool_waits_for_the_worker_handler_and_kills_its_replacement(
 
 
 def test_stop_pool_kills_a_replacement_that_appears_while_it_kills(log, stop_pool):
-    import threading
-
     # ARRANGE: THE WORKER HANDLER NEVER STOPS, AND REPLACES A WORKER AS SOON AS IT IS KILLED
     events = []
     workers = []
@@ -728,8 +866,8 @@ DISPATCH_INTERRUPT_SCRIPT = textwrap.dedent(
 # PLUS A MARGIN FOR THE INTERPRETER SHUTDOWN AND A BUSY CI MACHINE
 INTERRUPT_EXIT_MARGIN_SECONDS = 2.0
 INTERRUPT_EXIT_LIMIT_SECONDS = (
-    importlib.import_module("fundamentals.fmultiprocess").POOL_TEARDOWN_TIMEOUT
-    + importlib.import_module("fundamentals.fmultiprocess").POOL_KILL_GRACE
+    fmultiprocess_module.POOL_TEARDOWN_TIMEOUT
+    + fmultiprocess_module.POOL_KILL_GRACE
     + INTERRUPT_EXIT_MARGIN_SECONDS
 )
 DISPATCH_HARD_TIMEOUT_SECONDS = 30
