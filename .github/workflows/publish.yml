@@ -105,13 +105,25 @@ jobs:
       - name: Build package
         run: python -m build
 
+      # THE BUILD REWRITES THE VERSION FILE FROM write_to_template. IF THE TEXT DIFFERS FROM THE
+      # COMMITTED FILE THE CHECKOUT GOES DIRTY AND setuptools_scm MOVES ON TO A .dev VERSION
+      - name: Check the build left the checkout clean
+        run: |
+          set -euo pipefail
+          if [[ -n "$(git status --porcelain)" ]]; then
+            git status --porcelain
+            git diff
+            echo "::error::the build changed tracked files; make write_to_template in pyproject.toml match the committed $VERSION_FILE exactly"
+            exit 1
+          fi
+
       - name: Check the built version matches the tag
         run: |
           set -euo pipefail
           ls dist/
           ESCAPED=${VERSION//./\\.}
           ls dist/ | grep -E "^fundamentals-${ESCAPED}(\.tar\.gz|-)" >/dev/null || {
-            echo "::error::dist/ holds no file for version $VERSION (a .dev version means the tag was not checked out)"
+            echo "::error::dist/ holds no file for version $VERSION (a .dev version means the tag was not checked out or the checkout was dirty)"
             exit 1
           }
 
