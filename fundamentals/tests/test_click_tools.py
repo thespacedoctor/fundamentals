@@ -684,3 +684,22 @@ def test_settings_option_and_verbose_option_can_be_used_alone():
     assert listingResult.exit_code == 0 and talkResult.exit_code == 0
     assert seen == {"listing": "x.yaml", "talk": True}
     assert refused.exit_code != 0
+
+
+def test_an_optional_argument_metavar_in_brackets_keeps_its_docopt_key():
+    # ARRANGE
+    from fundamentals.click_tools import arguments_from_context
+
+    seen = {}
+
+    @click.command()
+    @click.argument("workspace", metavar="[<workspaceDirectory>]", required=False)
+    @click.pass_context
+    def run(ctx, workspace):
+        seen.update(arguments_from_context(ctx))
+
+    # ACT
+    CliRunner().invoke(run, ["ws"])
+
+    # ASSERT
+    assert seen == {"<workspaceDirectory>": "ws"}

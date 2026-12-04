@@ -31,7 +31,8 @@ def arguments_from_context(ctx):
 
     - a command name maps to *True* when it is part of the command being run, and *False* otherwise;
     - an option maps to its first long name (``--settings``), or its first short name when it has no long one;
-    - an argument maps to its ``metavar`` when that is written as ``<name>``, and to ``<name>`` otherwise.
+    - an argument maps to its ``metavar`` when that is written as ``<name>`` (or ``[<name>]``), and to ``<name>``
+      otherwise.
 
     An option set on a parent command keeps its value when the subcommand leaves the same option unset, so a flag
     can be given before or after the subcommand name. Multiple values are returned as a list.
@@ -93,7 +94,8 @@ def _add_default_keys(command, arguments, isRoot=False):
 def _docopt_key(param):
     """*return the docopt-style key of a click option or argument*"""
     if isinstance(param, click.Argument):
-        metavar = param.metavar or ""
+        # AN OPTIONAL OR REPEATED ARGUMENT MAY SHOW AS `[<name>]` OR `<name>...` IN THE HELP
+        metavar = (param.metavar or "").strip("[]").removesuffix("...")
         if metavar.startswith("<") and metavar.endswith(">"):
             return metavar
         return f"<{param.name}>"

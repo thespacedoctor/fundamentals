@@ -89,7 +89,7 @@ docs: https://fundamentals.readthedocs.io
 
 - a command name is `True` when it is part of the command being run, and `False` otherwise;
 - an option uses its first long name, for example `--settings`, or its short name when it has no long one;
-- an argument uses its `metavar` when that is written as `<name>`, and `<name>` otherwise.
+- an argument uses its `metavar` when that is written as `<name>` or `[<name>]`, and `<name>` otherwise.
 
 Give an argument a `metavar` such as `<workspaceDirectory>` to keep the docopt key. click makes argument names lower case, so the `metavar` is the only way to keep a mixed-case key.
 
