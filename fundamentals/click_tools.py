@@ -11,6 +11,8 @@ Author
 import inspect
 import os
 import sys
+from collections.abc import Callable
+from typing import IO
 
 import click
 
@@ -23,7 +25,7 @@ OSC8_CLOSE = "\x1b]8;;\x1b\\"
 COMPLETION_SHELLS = ("bash", "zsh", "fish")
 
 
-def arguments_from_context(ctx):
+def arguments_from_context(ctx: click.Context) -> dict:
     """*Return a docopt-style arguments dictionary for the click command being run*
 
     The dictionary has one key for every command, option and argument in the whole program, as docopt gives for a
@@ -79,7 +81,9 @@ def arguments_from_context(ctx):
     return arguments
 
 
-def _add_default_keys(command, arguments, isRoot=False):
+def _add_default_keys(
+    command: click.Command, arguments: dict, isRoot: bool = False
+) -> None:
     """*add the unset docopt-style key of every command, option and argument below ``command``*"""
     if not isRoot:
         arguments.setdefault(command.name, False)
@@ -91,7 +95,7 @@ def _add_default_keys(command, arguments, isRoot=False):
         _add_default_keys(subcommand, arguments)
 
 
-def _docopt_key(param):
+def _docopt_key(param: click.Parameter) -> str:
     """*return the docopt-style key of a click option or argument*"""
     if isinstance(param, click.Argument):
         # AN OPTIONAL OR REPEATED ARGUMENT MAY SHOW AS `[<name>]` OR `<name>...` IN THE HELP
@@ -103,7 +107,7 @@ def _docopt_key(param):
     return longNames[0] if longNames else param.opts[0]
 
 
-def _default_value(param):
+def _default_value(param: click.Parameter) -> object:
     """*return the value docopt gives a parameter that is not on the command line*"""
     if param.multiple or param.nargs == -1:
         return []
@@ -112,16 +116,33 @@ def _default_value(param):
     return None
 
 
-def _is_unset(value):
+def _is_unset(value: object) -> bool:
     """*return True when a click parameter value means the parameter was not given*"""
     return value is None or value is False or value == ()
 
 
-def settings_option(function):
+def settings_option(function: Callable) -> Callable:
     """*Add the shared ``-s/--settings <pathToSettingsFile>`` option to a click command*
 
     The value reaches the command as the ``settings`` keyword argument, and appears in ``arguments_from_context``
     as ``--settings``.
+
+    **Key Arguments**
+
+    - ``function`` -- the click command function
+
+    **Return**
+
+    - ``function`` -- the function with the option added
+
+    **Usage**
+
+    ```python
+    @cli.command()
+    @settings_option
+    def run(settings):
+        ...
+    ```
     """
     return click.option(
         "-s",
@@ -132,22 +153,47 @@ def settings_option(function):
     )(function)
 
 
-def verbose_option(function):
+def verbose_option(function: Callable) -> Callable:
     """*Add the shared ``-V/--verbose`` flag to a click command*
 
     The value reaches the command as the ``verbose`` keyword argument, and appears in ``arguments_from_context``
     as ``--verbose``.
+
+    **Key Arguments**
+
+    - ``function`` -- the click command function
+
+    **Return**
+
+    - ``function`` -- the function with the option added
+
+    **Usage**
+
+    ```python
+    @cli.command()
+    @verbose_option
+    def run(verbose):
+        ...
+    ```
     """
     return click.option(
         "-V", "--verbose", "verbose", is_flag=True, help="more verbose output"
     )(function)
 
 
-def shared_options(function):
+def shared_options(function: Callable) -> Callable:
     """*Add the shared ``-s/--settings`` and ``-V/--verbose`` options to a click command*
 
     The values reach the command as the ``settings`` and ``verbose`` keyword arguments, and appear in
     ``arguments_from_context`` as ``--settings`` and ``--verbose``.
+
+    **Key Arguments**
+
+    - ``function`` -- the click command function
+
+    **Return**
+
+    - ``function`` -- the function with both options added
 
     **Usage**
 
@@ -161,7 +207,7 @@ def shared_options(function):
     return settings_option(verbose_option(function))
 
 
-def version_option(distributionName):
+def version_option(distributionName: str) -> Callable:
     """*Add a ``--version`` option that prints ``v<version>`` from the distribution's metadata*
 
     The version is read only when the option is used, and is ``?`` when the distribution is not installed.
@@ -248,18 +294,18 @@ class click_tools(tools):
 
     def __init__(
         self,
-        ctx=None,
-        arguments=None,
-        projectName=False,
-        distributionName=False,
-        logLevel="WARNING",
-        verboseLogLevel=None,
-        orderedSettings=False,
-        defaultSettingsFile=False,
-        quitIfRunning=True,
-        createLogger=True,
-        hostFile=None,
-    ):
+        ctx: click.Context | None = None,
+        arguments: dict | None = None,
+        projectName: str | bool = False,
+        distributionName: str | bool = False,
+        logLevel: str = "WARNING",
+        verboseLogLevel: str | None = None,
+        orderedSettings: bool = False,
+        defaultSettingsFile: str | bool = False,
+        quitIfRunning: bool = True,
+        createLogger: bool = True,
+        hostFile: str | None = None,
+    ) -> None:
         if arguments is None:
             if ctx is None:
                 raise TypeError(
@@ -290,7 +336,14 @@ class click_tools(tools):
         )
 
 
-def supports_hyperlinks(stream=None):
+def _is_plain_output(stream: IO | None = None) -> bool:
+    """*return True when output to ``stream`` must be plain text: it is not a terminal, or ``NO_COLOR`` is set*"""
+    stream = stream if stream is not None else sys.stdout
+    isTty = hasattr(stream, "isatty") and stream.isatty()
+    return not isTty or bool(os.environ.get("NO_COLOR"))
+
+
+def supports_hyperlinks(stream: IO | None = None) -> bool:
     """*Return True when ``stream`` is a terminal that can show OSC 8 hyperlinks*
 
     The answer is *False* when the stream is not a terminal, when ``NO_COLOR`` is set, or when ``TERM`` is ``dumb``.
@@ -298,15 +351,24 @@ def supports_hyperlinks(stream=None):
     **Key Arguments**
 
     - ``stream`` -- the output stream. Default *sys.stdout*.
+
+    **Return**
+
+    - ``supported`` -- True when a hyperlink can be written
+
+    **Usage**
+
+    ```python
+    if supports_hyperlinks():
+        ...
+    ```
     """
-    stream = stream if stream is not None else sys.stdout
-    isTty = hasattr(stream, "isatty") and stream.isatty()
-    if not isTty or os.environ.get("NO_COLOR"):
+    if _is_plain_output(stream):
         return False
     return os.environ.get("TERM", "") != "dumb"
 
 
-def docs_link(url, text=None, stream=None):
+def docs_link(url: str, text: str | None = None, stream: IO | None = None) -> str:
     """*Return a docs link: a clickable OSC 8 hyperlink on a capable terminal, and the plain URL otherwise*
 
     **Key Arguments**
@@ -332,7 +394,7 @@ def docs_link(url, text=None, stream=None):
     return OSC8_OPEN.format(url=url) + (text or url) + OSC8_CLOSE
 
 
-def completion_command(progName=None):
+def completion_command(progName: str | None = None) -> click.Command:
     """*Return a ``completion bash|zsh|fish`` click command that prints the shell completion script*
 
     Add it to the program's top-level group. The script is the one click writes for the whole program.
@@ -370,7 +432,7 @@ def completion_command(progName=None):
     return completion
 
 
-def configure_rich_click(stream=None):
+def configure_rich_click(stream: IO | None = None) -> None:
     """*Set rich-click to use colour only on a terminal, and never when ``NO_COLOR`` is set*
 
     Call it once, before the program runs. Log files never get colour codes, because the loggers do not use rich.
@@ -378,11 +440,16 @@ def configure_rich_click(stream=None):
     **Key Arguments**
 
     - ``stream`` -- the stream help is written to. Default *sys.stdout*.
+
+    **Usage**
+
+    ```python
+    configure_rich_click()
+    cli()
+    ```
     """
     import rich_click
 
-    stream = stream if stream is not None else sys.stdout
-    isTty = hasattr(stream, "isatty") and stream.isatty()
-    if os.environ.get("NO_COLOR") or not isTty:
+    if _is_plain_output(stream):
         rich_click.rich_click.COLOR_SYSTEM = None
         rich_click.rich_click.FORCE_TERMINAL = False

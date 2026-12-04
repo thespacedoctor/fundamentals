@@ -10,10 +10,10 @@ The `fundamentals.click_tools` module gives you:
 
 - `shared_options`: adds `-s/--settings <pathToSettingsFile>` and `-V/--verbose` to a command.
 - `settings_option` and `verbose_option`: add only one of the two.
-- `version_option(distributionName)`: adds `-v/--version`, which prints `v<version>` from the installed distribution (or `v?` if it is not installed).
+- `version_option(distributionName)`: adds `-v/--version`, which prints `v<version>` from the installed distribution (or `v?` if it is not installed, as for the example below).
 - `click_tools(ctx=..., projectName=...)`: the settings, logger and database setup of `tools`, for a click command. `setup()` returns `(arguments, settings, log, dbConn)`, as `tools.setup()` does.
 - `arguments_from_context(ctx)`: a docopt-style arguments dictionary for the command being run, so code written for docopt keeps working.
-- `docs_link(url, text=None)`: a clickable OSC 8 terminal hyperlink, or the plain URL when the output is not a terminal, `NO_COLOR` is set, or `TERM` is `dumb`.
+- `docs_link(url, text=None)`: a clickable OSC 8 terminal hyperlink, or the plain URL when the output is not a terminal, `NO_COLOR` is set, or `TERM` is `dumb`. A terminal cannot report whether it supports OSC 8, so a terminal without support shows the link text without the link.
 - `completion_command()`: a `completion bash|zsh|fish` command that prints the shell completion script for your program.
 - `configure_rich_click()`: sets rich-click to use colour only on a terminal, and never when `NO_COLOR` is set.
 
@@ -46,7 +46,7 @@ from fundamentals.click_tools import (
 
 
 @click.group()
-@version_option(distributionName="fundamentals")
+@version_option(distributionName="mypackage")
 def cli():
     """mypackage does things"""
 
@@ -101,18 +101,22 @@ An option set on a parent command keeps its value when the subcommand leaves the
 
 ## Shell completion
 
-Add `completion_command()` to your top-level group. Then each user adds one line to their shell profile:
+Add `completion_command()` to your top-level group. Completion works for a program installed as a console script (a `[project.scripts]` entry in `pyproject.toml`), here called `mypackage`. Each user adds one line to their shell profile.
+
+For bash, add this line to `~/.bashrc`:
 
 ```bash
-# BASH (~/.bashrc)
 eval "$(mypackage completion bash)"
+```
 
-# ZSH (~/.zshrc)
+For zsh, add this line to `~/.zshrc`:
+
+```zsh
 eval "$(mypackage completion zsh)"
 ```
 
 For fish, add this line to `~/.config/fish/config.fish`:
 
-```bash
+```fish
 mypackage completion fish | source
 ```
