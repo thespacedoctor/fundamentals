@@ -115,6 +115,32 @@ def _is_unset(value):
     return value is None or value is False or value == ()
 
 
+def settings_option(function):
+    """*Add the shared ``-s/--settings <pathToSettingsFile>`` option to a click command*
+
+    The value reaches the command as the ``settings`` keyword argument, and appears in ``arguments_from_context``
+    as ``--settings``.
+    """
+    return click.option(
+        "-s",
+        "--settings",
+        "settings",
+        metavar="<pathToSettingsFile>",
+        help="the settings file",
+    )(function)
+
+
+def verbose_option(function):
+    """*Add the shared ``-V/--verbose`` flag to a click command*
+
+    The value reaches the command as the ``verbose`` keyword argument, and appears in ``arguments_from_context``
+    as ``--verbose``.
+    """
+    return click.option(
+        "-V", "--verbose", "verbose", is_flag=True, help="more verbose output"
+    )(function)
+
+
 def shared_options(function):
     """*Add the shared ``-s/--settings`` and ``-V/--verbose`` options to a click command*
 
@@ -130,17 +156,7 @@ def shared_options(function):
         ...
     ```
     """
-    function = click.option(
-        "-V", "--verbose", "verbose", is_flag=True, help="more verbose output"
-    )(function)
-    function = click.option(
-        "-s",
-        "--settings",
-        "settings",
-        metavar="<pathToSettingsFile>",
-        help="the settings file",
-    )(function)
-    return function
+    return settings_option(verbose_option(function))
 
 
 def version_option(distributionName):

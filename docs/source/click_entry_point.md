@@ -9,6 +9,7 @@ The click entry point is opt-in. `tools(docString=...)` and the docopt path stay
 The `fundamentals.click_tools` module gives you:
 
 - `shared_options`: adds `-s/--settings <pathToSettingsFile>` and `-V/--verbose` to a command.
+- `settings_option` and `verbose_option`: add only one of the two.
 - `version_option(distributionName)`: adds `-v/--version`, which prints `v<version>` from the installed distribution (or `v?` if it is not installed).
 - `click_tools(ctx=..., projectName=...)`: the settings, logger and database setup of `tools`, for a click command. `setup()` returns `(arguments, settings, log, dbConn)`, as `tools.setup()` does.
 - `arguments_from_context(ctx)`: a docopt-style arguments dictionary for the command being run, so code written for docopt keeps working.

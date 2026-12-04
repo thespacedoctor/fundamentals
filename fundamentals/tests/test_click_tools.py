@@ -653,3 +653,34 @@ def test_a_docopt_program_still_runs_through_tools(tmp_path):
     # ASSERT
     assert completed.returncode == 0, completed.stderr
     assert completed.stdout.strip() == "widget docopt"
+
+
+def test_settings_option_and_verbose_option_can_be_used_alone():
+    # ARRANGE
+    from fundamentals.click_tools import settings_option, verbose_option
+
+    seen = {}
+
+    @click.group()
+    def prog():
+        pass
+
+    @prog.command()
+    @settings_option
+    def listing(settings):
+        seen["listing"] = settings
+
+    @prog.command()
+    @verbose_option
+    def talk(verbose):
+        seen["talk"] = verbose
+
+    # ACT
+    listingResult = CliRunner().invoke(prog, ["listing", "-s", "x.yaml"])
+    talkResult = CliRunner().invoke(prog, ["talk", "-V"])
+    refused = CliRunner().invoke(prog, ["listing", "-V"])
+
+    # ASSERT
+    assert listingResult.exit_code == 0 and talkResult.exit_code == 0
+    assert seen == {"listing": "x.yaml", "talk": True}
+    assert refused.exit_code != 0

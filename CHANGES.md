@@ -1,6 +1,6 @@
 # Release Notes
 
-* **FEATURE**: new opt-in `fundamentals.click_tools` module for click and rich-click command lines, beside the docopt-based `tools`: shared `-s/--settings` and `-V/--verbose` options, a `-v/--version` option, `click_tools` (the `tools` settings, logger and database setup for a click command), a docopt-style arguments dictionary from the click context, an OSC 8 docs-link helper, a `completion bash|zsh|fish` command and terminal-only colour; `click` and `rich-click` are now pinned dependencies, and `tools` is unchanged (soxspipe DY-2611).
+* **FEATURE**: new opt-in `fundamentals.click_tools` module for click and rich-click command lines, beside the docopt-based `tools`: shared `-s/--settings` and `-V/--verbose` options (together or alone), a `-v/--version` option, `click_tools` (the `tools` settings, logger and database setup for a click command), a docopt-style arguments dictionary from the click context, an OSC 8 docs-link helper, a `completion bash|zsh|fish` command and terminal-only colour; `click` and `rich-click` are now pinned dependencies, and `tools` is unchanged (soxspipe DY-2611).
 
 ## v3.0.2 - December 2, 2026
 
