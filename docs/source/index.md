@@ -7,6 +7,7 @@
 
 install
 initialisation
+click_entry_point
 :::
 
 :::{toctree}

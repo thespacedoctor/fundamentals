@@ -33,7 +33,9 @@ dependencies = [
     'multiprocess',
     'six',
     'numpy',
-    'pandas'
+    'pandas',
+    'click==8.5.1',
+    'rich-click==1.9.9'
 ]
 
 [project.urls]

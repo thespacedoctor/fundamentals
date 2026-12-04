@@ -57,6 +57,26 @@ def find_settings_path(arguments):
     return None
 
 
+def package_version(distributionName):
+    """*Return the installed version of a distribution, or ``?`` when it cannot be found*
+
+    **Key Arguments**
+
+    - ``distributionName`` -- the distribution name, as on PyPI
+
+    **Return**
+
+    - ``version`` -- the version string, or ``?``
+    """
+    from importlib.metadata import version as get_version
+
+    try:
+        return get_version(distributionName)
+    except Exception:
+        # A MISSING, EMPTY OR FALSE NAME ALL MEAN THE VERSION IS UNKNOWN
+        return "?"
+
+
 ###################################################################
 # CLASSES                                                         #
 ###################################################################
@@ -177,15 +197,12 @@ class tools(object):
         if not distributionName:
             distributionName = projectName
 
-        version = "0.0.1"
-        try:
-            from importlib.metadata import version as get_version
-        except ImportError:  # For Python < 3.8
-            from importlib_metadata import version as get_version
-        try:
-            version = get_version(distributionName)
-        except:
-            version = "?"
+        version = package_version(distributionName)
+
+        # THE FILE OF THE MODULE THAT SET UP THE COMMAND LINE: THE SEARCH FOR ITS ADVANCED AND DEFAULT SETTINGS
+        # FILES STARTS IN ITS FOLDER. A SUBCLASS SETS `_callerFile` BEFORE IT CALLS THIS METHOD
+        if not getattr(self, "_callerFile", None):
+            self._callerFile = inspect.stack()[1][1]
 
         ## ACTIONS BASED ON WHICH ARGUMENTS ARE RECIEVED ##
         # PRINT COMMAND-LINE USAGE IF NO ARGUMENTS PASSED
@@ -232,7 +249,7 @@ class tools(object):
             exists = os.path.exists(advs)
             if not exists:
                 advs = (
-                    "/".join(inspect.stack()[1][1].split("/")[:level])
+                    "/".join(self._callerFile.split("/")[:level])
                     + "/advanced_settings.yaml"
                 )
         if not exists:
@@ -535,12 +552,12 @@ class tools(object):
                 if not exists:
                     if isinstance(self.defaultSettingsFile, bool):
                         ds = (
-                            "/".join(inspect.stack()[2][1].split("/")[:level])
+                            "/".join(self._callerFile.split("/")[:level])
                             + "/default_settings.yaml"
                         )
                     else:
                         ds = (
-                            "/".join(inspect.stack()[2][1].split("/")[:level])
+                            "/".join(self._callerFile.split("/")[:level])
                             + "/"
                             + self.defaultSettingsFile
                         )
