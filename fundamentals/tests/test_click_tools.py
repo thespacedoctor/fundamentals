@@ -12,6 +12,8 @@ import click
 import pytest
 from click.testing import CliRunner
 
+from fundamentals import click_tools as click_tools_module
+
 
 def _demo_group():
     """*build a small click program that uses the shared options, like a host package would*"""
@@ -703,3 +705,49 @@ def test_an_optional_argument_metavar_in_brackets_keeps_its_docopt_key():
 
     # ASSERT
     assert seen == {"<workspaceDirectory>": "ws"}
+
+
+def test_completion_command_can_use_a_custom_command_class():
+    # ARRANGE
+    class custom_command(click.Command):
+        pass
+
+    # ACT
+    command = click_tools_module.completion_command("mypackage", cls=custom_command)
+
+    # ASSERT
+    assert isinstance(command, custom_command)
+
+
+def test_the_settings_option_completes_file_paths(tmp_path, monkeypatch):
+    # ARRANGE
+    from click.shell_completion import ShellComplete
+
+    @click.command()
+    @click_tools_module.settings_option
+    def run(settings):
+        pass
+
+    monkeypatch.chdir(tmp_path)
+
+    # ACT
+    completions = ShellComplete(run, {}, "run", "_RUN_COMPLETE").get_completions(
+        ["-s"], ""
+    )
+
+    # ASSERT
+    assert [item.type for item in completions] == ["file"]
+
+
+def test_the_settings_option_keeps_the_path_as_given():
+    # ARRANGE
+    @click.command()
+    @click_tools_module.settings_option
+    def run(settings):
+        click.echo(repr(settings))
+
+    # ACT
+    result = CliRunner().invoke(run, ["-s", "some/dir/"])
+
+    # ASSERT
+    assert result.output.strip() == "'some/dir/'"

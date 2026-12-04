@@ -149,6 +149,8 @@ def settings_option(function: Callable) -> Callable:
         "--settings",
         "settings",
         metavar="<pathToSettingsFile>",
+        # A PATH TYPE GIVES FILE-NAME COMPLETION; THE VALUE STAYS THE STRING AS GIVEN AND IS NOT CHECKED
+        type=click.Path(),
         help="the settings file",
     )(function)
 
@@ -394,7 +396,9 @@ def docs_link(url: str, text: str | None = None, stream: IO | None = None) -> st
     return OSC8_OPEN.format(url=url) + (text or url) + OSC8_CLOSE
 
 
-def completion_command(progName: str | None = None) -> click.Command:
+def completion_command(
+    progName: str | None = None, cls: type[click.Command] = click.Command
+) -> click.Command:
     """*Return a ``completion bash|zsh|fish`` click command that prints the shell completion script*
 
     Add it to the program's top-level group. The script is the one click writes for the whole program.
@@ -402,6 +406,7 @@ def completion_command(progName: str | None = None) -> click.Command:
     **Key Arguments**
 
     - ``progName`` -- the program name the script completes. Default: the name the program was run as.
+    - ``cls`` -- the click command class, for example a rich-click command class. Default: *click.Command*.
 
     **Usage**
 
@@ -412,7 +417,7 @@ def completion_command(progName: str | None = None) -> click.Command:
     Then, for example in bash: ``eval "$(mypackage completion bash)"``.
     """
 
-    @click.command("completion")
+    @click.command("completion", cls=cls)
     @click.argument("shell", type=click.Choice(COMPLETION_SHELLS))
     @click.pass_context
     def completion(ctx, shell):
