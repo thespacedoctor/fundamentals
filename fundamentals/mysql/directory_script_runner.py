@@ -52,6 +52,7 @@ from subprocess import Popen, PIPE, DEVNULL
 
 os.environ["TERM"] = "vt100"
 from fundamentals import tools
+from fundamentals.mysql._log_safety import describe_error, escape_for_log
 
 # MOST MYSQL CLIENTS RUN AT ONCE IN BACKGROUND MODE (THE SERVER REFUSES CONNECTIONS PAST ITS max_connections)
 MAX_PARALLEL_SCRIPTS = 8
@@ -191,11 +192,10 @@ def directory_script_runner(
             # FAILED SCRIPTS
             if exception:
                 log.error(
-                    'The script %(scriptname)s failed with the following exception: "%(exception)s"'
-                    % locals()
+                    "The script %s failed: %s"
+                    % (escape_for_log(scriptname), describe_error(exception))
                 )
                 rule = failureRule
-                print(exception)
             else:
                 rule = successRule
             _process_script_file(
@@ -243,7 +243,7 @@ def directory_script_runner(
                     stderr = p.communicate()[1]
             except OSError as e:
                 # MISSING MYSQL BINARY OR UNREADABLE SCRIPT
-                log.error("MySQL Script `%s` could not be run: '%s'" % (scriptname, e))
+                _log_unrunnable_script(log, scriptname, e)
                 if isWaiting:
                     _process_script_file(
                         pathToScriptDirectory=pathToScriptDirectory,
@@ -255,17 +255,15 @@ def directory_script_runner(
 
             if isDelete:
                 if p.returncode:
-                    log.error(
-                        "MySQL Script `%s` failed with return code %s and was deleted: '%s'"
-                        % (scriptname, p.returncode, stderr)
+                    _log_failed_script(
+                        log, scriptname, p.returncode, _decode_stderr_tail(stderr)
                     )
                 os.remove(v)
             elif isWaiting:
                 # A NON-ZERO RETURN CODE IS A FAILURE EVEN WHEN STDERR IS EMPTY
                 if p.returncode or len(stderr):
-                    log.error(
-                        "MySQL Script `%s` Failed with return code %s: '%s'"
-                        % (scriptname, p.returncode, stderr)
+                    _log_failed_script(
+                        log, scriptname, p.returncode, _decode_stderr_tail(stderr)
                     )
                     rule = failureRule
                 else:
@@ -355,9 +353,10 @@ def _run_pending_scripts(pendingScripts, mysqlCmd, mysqlEnv, log):
             _run_background_script(scriptPath, mysqlCmd, mysqlEnv, log)
         except OSError as e:
             # MISSING MYSQL BINARY OR UNREADABLE SCRIPT
-            log.error("MySQL Script `%s` could not be run: '%s'" % (scriptname, e))
-        except Exception:
-            log.exception("MySQL Script `%s` could not be run" % (scriptname,))
+            _log_unrunnable_script(log, scriptname, e)
+        except Exception as e:
+            _log_unrunnable_script(log, scriptname, e)
+            log.debug("traceback of the unrunnable script", exc_info=True)
 
 
 def _run_background_script(scriptPath, mysqlCmd, mysqlEnv, log):
@@ -387,9 +386,46 @@ def _run_background_script(scriptPath, mysqlCmd, mysqlEnv, log):
             _kill_and_reap(p, os.path.basename(scriptPath), log)
         stderr = _read_stderr_tail(stderrFile)
     if p.returncode:
-        log.error(
-            "MySQL Script `%s` failed with return code %s: '%s'"
-            % (os.path.basename(scriptPath), p.returncode, stderr)
+        _log_failed_script(log, os.path.basename(scriptPath), p.returncode, stderr)
+    return None
+
+
+def _log_unrunnable_script(log, scriptname, error):
+    """*log that a script could not be run, with the class of the error and never its text*
+
+    **Key Arguments:**
+
+    - ``log`` -- logger
+    - ``scriptname`` -- name of the script
+    - ``error`` -- the exception raised when starting the script
+    """
+    log.error(
+        "MySQL Script `%s` could not be run: %s"
+        % (escape_for_log(scriptname), describe_error(error))
+    )
+    return None
+
+
+def _log_failed_script(log, scriptname, returnCode, stderr):
+    """*log that a script failed, with the mysql client's stderr at debug level only*
+
+    MySQL error text repeats data values (``Duplicate entry 'X'``), so the error record holds only the script name and return code. The stderr text is escaped, then cut to its last ``MAX_LOGGED_STDERR_BYTES`` characters.
+
+    **Key Arguments:**
+
+    - ``log`` -- logger
+    - ``scriptname`` -- name of the script that failed
+    - ``returnCode`` -- return code of the mysql process
+    - ``stderr`` -- the decoded stderr text of the mysql process
+    """
+    escapedName = escape_for_log(scriptname)
+    log.error(
+        "MySQL Script `%s` failed with return code %s" % (escapedName, returnCode)
+    )
+    if stderr:
+        log.debug(
+            "MySQL Script `%s` stderr: %s"
+            % (escapedName, escape_for_log(stderr)[-MAX_LOGGED_STDERR_BYTES:])
         )
     return None
 
@@ -409,7 +445,10 @@ def _kill_and_reap(p, scriptname, log):
         if p.poll() is not None:
             return None
     except OSError as e:
-        log.warning("MySQL Script `%s` process poll failed: '%s'" % (scriptname, e))
+        log.warning(
+            "MySQL Script `%s` process poll failed: %s"
+            % (escape_for_log(scriptname), describe_error(e))
+        )
         return None
 
     for stepName, step in (("kill", p.kill), ("wait", p.wait)):
@@ -417,7 +456,8 @@ def _kill_and_reap(p, scriptname, log):
             step()
         except OSError as e:
             log.warning(
-                "MySQL Script `%s` process %s failed: '%s'" % (scriptname, stepName, e)
+                "MySQL Script `%s` process %s failed: %s"
+                % (escape_for_log(scriptname), stepName, describe_error(e))
             )
     return None
 
@@ -435,7 +475,21 @@ def _read_stderr_tail(stderrFile):
     """
     size = stderrFile.seek(0, os.SEEK_END)
     stderrFile.seek(max(0, size - MAX_LOGGED_STDERR_BYTES))
-    return stderrFile.read().decode("utf-8", errors="replace")
+    return _decode_stderr_tail(stderrFile.read())
+
+
+def _decode_stderr_tail(stderr):
+    """*return the last ``MAX_LOGGED_STDERR_BYTES`` of stderr bytes as text*
+
+    **Key Arguments:**
+
+    - ``stderr`` -- the stderr bytes
+
+    **Return:**
+
+    - `stderr` -- the decoded text (undecodable bytes are replaced)
+    """
+    return stderr[-MAX_LOGGED_STDERR_BYTES:].decode("utf-8", errors="replace")
 
 
 def _mysql_environment():
@@ -492,12 +546,12 @@ def execute_mysql_script(pathToScript, dbConn, log):
 
     pathToReadFile = pathToScript
     try:
-        log.debug("attempting to open the file %s" % (pathToReadFile,))
+        log.debug("attempting to open the file %s" % (escape_for_log(pathToReadFile),))
         with codecs.open(pathToReadFile, encoding="utf-8", mode="r") as readFile:
             thisData = readFile.read()
     except IOError as e:
         message = "could not open the file %s" % (pathToReadFile,)
-        log.critical(message)
+        log.critical(escape_for_log(message))
         raise IOError(message) from e
 
     thisData = thisData.replace(";;", ";").replace("DELIMITER ;", "")
@@ -549,15 +603,18 @@ def _process_script_file(pathToScriptDirectory, scriptname, rule, log):
             os.makedirs(moveTo)
         moveTo = moveTo + "/" + scriptname
         try:
-            log.debug("attempting to rename file %s to %s" % (scriptPath, moveTo))
+            log.debug(
+                "attempting to rename file %s to %s"
+                % (escape_for_log(scriptPath), escape_for_log(moveTo))
+            )
             os.rename(scriptPath, moveTo)
         except Exception as e:
             log.error(
-                "could not rename file %s to %s - failed with this error: %s "
+                "could not rename file %s to %s - failed with this error: %s"
                 % (
-                    scriptPath,
-                    moveTo,
-                    str(e),
+                    escape_for_log(scriptPath),
+                    escape_for_log(moveTo),
+                    describe_error(e),
                 )
             )
 

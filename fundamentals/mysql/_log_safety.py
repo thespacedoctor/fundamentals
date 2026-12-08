@@ -7,11 +7,16 @@ Author
 : David Young
 """
 
+import re
+from urllib.parse import urlparse, urlunparse
+
 LITERAL_PLACEHOLDER = "?"
+UNPARSEABLE_URL = "<unparseable url>"
 QUOTE_CHARACTERS = "'\""
 LITERAL_PREFIXES = ("x", "X", "b", "B")
 LITERAL_QUOTES = ("'", '"')
 LINE_ENDINGS = "\r\n"
+PATH_PARAMETERS = re.compile(r";[^/]*")
 
 
 def escape_for_log(value):
@@ -55,6 +60,40 @@ def describe_error(error):
     if isPymysqlShape:
         return "%s (MySQL error %d)" % (name, error.args[0])
     return name
+
+
+def strip_url_for_log(url):
+    """*Return a URL without its userinfo, path parameters, query string and fragment, so it is safe to log*
+
+    URLs often carry tokens in the query string or a password in the userinfo. The scheme, host, port and path are kept, so a secret embedded in a path segment is not removed.
+
+    **Key Arguments**
+
+    - ``url`` -- the URL. Bytes are decoded as UTF-8 (undecodable bytes are replaced) and any other value that is not a string is converted with ``str`` first
+
+    **Return**
+
+    - ``strippedUrl`` -- for example ``https://example.com/a/b`` from ``https://user:pass@example.com/a/b?token=X``, with control characters escaped. ``<unparseable url>`` if the URL cannot be parsed, has no host but contains an ``@`` (such as ``user:pass@example.com/x``, where the userinfo cannot be told apart from the path), or has a host part holding a percent-encoded ``@`` or a port that is not a number (such as ``http://user:pass/x``), because nothing in it can then be told apart from a secret
+    """
+    if isinstance(url, (bytes, bytearray)):
+        url = bytes(url).decode("utf-8", errors="replace")
+    url = str(url)
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        return UNPARSEABLE_URL
+    if not parsed.netloc and "@" in url:
+        return UNPARSEABLE_URL
+    host = parsed.netloc.rpartition("@")[2]
+    # A PERCENT-ENCODED "@" OR A PORT THAT IS NOT A NUMBER MEANS USERINFO MAY BE HIDING IN THE HOST PART
+    if "%40" in host.lower():
+        return UNPARSEABLE_URL
+    try:
+        parsed.port
+    except ValueError:
+        return UNPARSEABLE_URL
+    path = PATH_PARAMETERS.sub("", parsed.path)
+    return escape_for_log(urlunparse((parsed.scheme, host, path, "", "", "")))
 
 
 def _is_word_character(char):
