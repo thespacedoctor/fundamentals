@@ -19,11 +19,9 @@ Options:
 
 from builtins import object
 import sys
-import os
 import re
 import sqlite3 as lite
 
-os.environ["TERM"] = "vt100"
 from fundamentals import tools
 from fundamentals.mysql import writequery
 from fundamentals.mysql.sql_identifiers import quote_identifier

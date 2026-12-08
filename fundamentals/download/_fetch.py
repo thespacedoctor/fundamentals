@@ -9,13 +9,11 @@ Author
 
 from __future__ import print_function
 from fundamentals import tools
-import os
 import sys
 from builtins import str
 from future import standard_library
 
 standard_library.install_aliases()
-os.environ["TERM"] = "vt100"
 
 
 def _fetch(

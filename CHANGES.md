@@ -1,5 +1,12 @@
 # Release Notes
 
+## v3.1.1 - December 8, 2026
+
+* **ENHANCEMENT**: the "Default settings have been added" message shows the settings path relative to the current folder (or `~`-shortened) with a yellow header like the rich-click usage heading, and the `fmultiprocess` progress bar is cyan by default with a new `progressColour` argument; neither is coloured off a terminal or under `NO_COLOR` (DY-2681).
+* **FIXED**: importing fundamentals no longer replaces the caller's `TERM` with `vt100`, so `TERM=dumb` and the real terminal type reach `click_tools.supports_hyperlinks` and child processes; `vt100` is now only a fallback when `TERM` is missing (DY-2688).
+* **FIXED**: `tools` no longer crashes at start-up on Windows, where `HOME` is not set: the settings and log paths use `os.path.expanduser("~")` (DY-2686).
+* **FIXED**: the MySQL modules no longer write raw error text, mysql client stderr, URL secrets or the database user to logs: a failed script logs its name and return code, with its escaped and capped stderr at debug level only; URLs are logged without userinfo, query string, fragment or path parameters; connect failures omit the user; logged file paths are escaped; `writequery` and `readquery` exceptions still carry the MySQL message (DY-2053).
+
 ## v3.1.0 - December 4, 2026
 
 * **FEATURE**: new opt-in `fundamentals.click_tools` module for click and rich-click command lines, beside the docopt-based `tools`: shared `-s/--settings` and `-V/--verbose` options (together or alone), a `-v/--version` option, `click_tools` (the `tools` settings, logger and database setup for a click command), a docopt-style arguments dictionary from the click context, an OSC 8 docs-link helper, a `completion bash|zsh|fish` command and terminal-only colour; `click` and `rich-click` are now pinned dependencies, and `tools` is unchanged (soxspipe DY-2611).

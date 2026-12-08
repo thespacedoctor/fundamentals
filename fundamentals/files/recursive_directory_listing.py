@@ -9,7 +9,6 @@ Author
 
 import os
 
-os.environ["TERM"] = "vt100"
 from fundamentals import tools
 
 VALID_WHAT_TO_LIST = ("all", "dirs", "files")

@@ -10,9 +10,7 @@ Author
 from builtins import range
 from builtins import object
 import sys
-import os
 
-os.environ["TERM"] = "vt100"
 from fundamentals import tools
 import codecs
 

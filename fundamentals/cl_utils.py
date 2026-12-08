@@ -18,7 +18,6 @@ import os
 import subprocess
 import sys
 
-os.environ["TERM"] = "vt100"
 try:
     import readline
 except ImportError:

@@ -7,10 +7,6 @@ Author
 : David Young
 """
 
-import os
-
-os.environ["TERM"] = "vt100"
-
 
 def table_exists(dbConn, log, dbTableName):
     """*Probe a database to determine if a given table exists*

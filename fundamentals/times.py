@@ -9,9 +9,6 @@ Author
 
 from builtins import str
 import sys
-import os
-
-os.environ["TERM"] = "vt100"
 
 
 def get_now_sql_datetime():

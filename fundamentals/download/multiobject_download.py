@@ -17,7 +17,6 @@ from builtins import zip
 import sys
 import os
 
-os.environ["TERM"] = "vt100"
 from urllib.parse import quote
 from datetime import datetime
 import requests

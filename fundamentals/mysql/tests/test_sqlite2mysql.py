@@ -53,7 +53,7 @@ class test_sqlite2mysql(unittest.TestCase):
         )
         sqliteModule = sys.modules["fundamentals.mysql.sqlite2mysql"]
 
-        # PATCH ONLY THE MODULE'S OWN os REFERENCE, NOT THE GLOBAL os MODULE
+        # PATCH ONLY THE MODULE'S OWN os REFERENCE, NOT THE GLOBAL os MODULE; create=True BECAUSE THE MODULE NO LONGER IMPORTS os
         fakeOs = mock.Mock(wraps=os)
         fakeOs.path = mock.Mock(wraps=os.path)
         fakeOs.path.exists.side_effect = fakeExists
@@ -64,7 +64,7 @@ class test_sqlite2mysql(unittest.TestCase):
             mock.patch.object(
                 fundamentals.mysql, "insert_list_of_dictionaries_into_database_tables"
             ),
-            mock.patch.object(sqliteModule, "os", fakeOs),
+            mock.patch.object(sqliteModule, "os", fakeOs, create=True),
         ):
             this.convert_sqlite_to_mysql()
 

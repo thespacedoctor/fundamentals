@@ -8,9 +8,6 @@ Author
 """
 
 from builtins import str
-import os
-
-os.environ["TERM"] = "vt100"
 
 
 def _dump_files_to_local_drive(bodies, theseUrls, log):

@@ -27,9 +27,6 @@ from builtins import range
 import os
 import tempfile
 
-os.environ["TERM"] = "vt100"
-
-
 count = 0
 totalCount = 0
 globalDbConn = False

@@ -8,15 +8,14 @@ Author
 """
 
 from fundamentals import tools
+from fundamentals.mysql._log_safety import describe_error, escape_for_log
 from builtins import str
-import os
 import yaml
 
 try:
     yaml.warnings({"YAMLLoadWarning": False})
 except:
     pass
-os.environ["TERM"] = "vt100"
 
 
 def setup_database_connection(pathToYamlFile):
@@ -69,21 +68,26 @@ def setup_database_connection(pathToYamlFile):
     # IMPORT THE YAML CONNECTION DICTIONARY
     try:
         logging.info(
-            "importing the yaml database connection dictionary from " + pathToYamlFile
+            "importing the yaml database connection dictionary from "
+            + escape_for_log(pathToYamlFile)
         )
         with open(pathToYamlFile, "r") as stream:
             connDict = yaml.safe_load(stream)
     except (OSError, yaml.YAMLError):
-        logging.critical("could not load the connect dictionary from " + pathToYamlFile)
+        logging.critical(
+            "could not load the connect dictionary from "
+            + escape_for_log(pathToYamlFile)
+        )
         raise
     if not isinstance(connDict, dict):
         message = "the settings file " + pathToYamlFile + " must contain a dictionary"
-        logging.critical(message)
+        logging.critical(escape_for_log(message))
         raise ValueError(message)
     # ESTABLISH A DB CONNECTION
     try:
         logging.info(
-            "connecting to the " + connDict["db"] + " database on " + connDict["host"]
+            "connecting to the %s database on %s"
+            % (escape_for_log(connDict["db"]), escape_for_log(connDict["host"]))
         )
         dbConn = ms.connect(
             host=connDict["host"],
@@ -99,13 +103,12 @@ def setup_database_connection(pathToYamlFile):
         dbConn.autocommit(True)
     except Exception as e:
         logging.critical(
-            "could not connect to the "
-            + connDict["db"]
-            + " database on "
-            + connDict["host"]
-            + " : "
-            + str(e)
-            + "\n"
+            "could not connect to the %s database on %s : %s"
+            % (
+                escape_for_log(connDict["db"]),
+                escape_for_log(connDict["host"]),
+                describe_error(e),
+            )
         )
         raise
     return dbConn
