@@ -8,9 +8,7 @@ Author
 """
 
 from builtins import str
-import os
 
-os.environ["TERM"] = "vt100"
 from fundamentals.mysql._log_safety import describe_error, escape_for_log
 from fundamentals.mysql.sql_identifiers import quote_identifier
 

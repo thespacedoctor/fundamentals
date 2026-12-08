@@ -10,14 +10,12 @@ Author
 from fundamentals import tools
 from fundamentals.mysql._log_safety import describe_error, escape_for_log
 from builtins import str
-import os
 import yaml
 
 try:
     yaml.warnings({"YAMLLoadWarning": False})
 except:
     pass
-os.environ["TERM"] = "vt100"
 
 
 def setup_database_connection(pathToYamlFile):

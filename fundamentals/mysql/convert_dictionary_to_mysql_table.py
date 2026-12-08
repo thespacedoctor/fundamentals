@@ -25,9 +25,6 @@ import yaml
 import re
 from builtins import zip
 from builtins import str
-import os
-
-os.environ["TERM"] = "vt100"
 
 # CHARACTER SET USED TO ESCAPE VALUES WRITTEN INTO SQL STATEMENT STRINGS
 ESCAPE_CHARSET = "utf8mb4"

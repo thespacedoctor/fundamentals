@@ -10,9 +10,6 @@ Author
 from fundamentals.mysql._log_safety import describe_error, redact_sql_literals
 from fundamentals.mysql._retry import run_with_retries
 from builtins import str
-import os
-
-os.environ["TERM"] = "vt100"
 
 # LONGEST QUERY, IN CHARACTERS, WRITTEN TO THE LOG WHEN A READ FAILS
 MAX_LOGGED_QUERY_LENGTH = 1000

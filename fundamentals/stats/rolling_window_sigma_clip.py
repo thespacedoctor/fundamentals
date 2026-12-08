@@ -10,10 +10,6 @@ Date Created
 : January  1, 2021
 """
 
-import os
-
-os.environ["TERM"] = "vt100"
-
 
 def rolling_window_sigma_clip(log, array, clippingSigma, windowSize):
     """*given a sorted list of values, median sigma-clip values based on a window of values either side of each value (rolling window) and return the array mask*
