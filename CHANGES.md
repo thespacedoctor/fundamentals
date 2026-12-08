@@ -1,5 +1,7 @@
 # Release Notes
 
+## v3.1.1 - December 8, 2026
+
 * **ENHANCEMENT**: the "Default settings have been added" message shows the settings path relative to the current folder (or `~`-shortened) with a yellow header like the rich-click usage heading, and the `fmultiprocess` progress bar is cyan by default with a new `progressColour` argument; neither is coloured off a terminal or under `NO_COLOR` (DY-2681).
 * **FIXED**: importing fundamentals no longer replaces the caller's `TERM` with `vt100`, so `TERM=dumb` and the real terminal type reach `click_tools.supports_hyperlinks` and child processes; `vt100` is now only a fallback when `TERM` is missing (DY-2688).
 * **FIXED**: `tools` no longer crashes at start-up on Windows, where `HOME` is not set: the settings and log paths use `os.path.expanduser("~")` (DY-2686).
