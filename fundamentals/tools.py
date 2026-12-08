@@ -188,7 +188,9 @@ class tools(object):
         self.docString = docString
         self.logLevel = logLevel
         self.configSettingsPath = (
-            os.getenv("HOME") + f"/.config/{projectName}/{projectName}.yaml"
+            os.path.join(
+                os.path.expanduser("~"), ".config", str(projectName), f"{projectName}.yaml"
+            )
         )
         self.projectName = projectName
         self.defaultSettingsFile = defaultSettingsFile
@@ -266,13 +268,9 @@ class tools(object):
             cwdSettings = os.getcwd() + f"/{projectName}.yaml"
             if os.path.exists(cwdSettings):
                 self.arguments["settingsFile"] = settingsFile = cwdSettings
-            elif os.path.exists(
-                os.getenv("HOME")
-                + "/.config/%(projectName)s/%(projectName)s.yaml" % locals()
-            ):
+            elif os.path.exists(self.configSettingsPath):
                 self.arguments["settingsFile"] = settingsFile = (
-                    os.getenv("HOME")
-                    + "/.config/%(projectName)s/%(projectName)s.yaml" % locals()
+                    self.configSettingsPath
                 )
 
         # UNPACK SETTINGS
@@ -525,7 +523,8 @@ class tools(object):
         exists = False
 
         absPath = os.path.abspath(pathToSettings)
-        defaultLog = f"{os.getenv('HOME')}/.config/{self.projectName}/{self.projectName}.log".replace(
+        # KEEP "/" JOINS: DEFAULTLOG IS MATCHED AS TEXT AGAINST THE FORWARD-SLASH PATHS IN THE SETTINGS TEMPLATE
+        defaultLog = f"{os.path.expanduser('~')}/.config/{self.projectName}/{self.projectName}.log".replace(
             "//", "/"
         )
         alternativeLogPath = absPath.replace(".yaml", ".log")
@@ -571,7 +570,7 @@ class tools(object):
                     thisData = readFile.read()
 
                 # JUST INCASE!
-                thisData = thisData.replace("/Users/Dave", os.getenv("HOME"))
+                thisData = thisData.replace("/Users/Dave", os.path.expanduser("~"))
 
                 if defaultLog != alternativeLogPath:
                     thisData = thisData.replace(defaultLog, alternativeLogPath)
