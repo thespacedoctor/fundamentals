@@ -50,7 +50,6 @@ import queue
 import threading
 from subprocess import Popen, PIPE, DEVNULL
 
-os.environ["TERM"] = "vt100"
 from fundamentals import tools
 from fundamentals.mysql._log_safety import describe_error, escape_for_log
 

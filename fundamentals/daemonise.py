@@ -13,8 +13,6 @@ Date Created
 import sys
 import os
 
-os.environ["TERM"] = "vt100"
-
 
 class daemonise:
     """

@@ -21,7 +21,6 @@ import yaml
 from decimal import Decimal
 from datetime import date, datetime
 
-os.environ["TERM"] = "vt100"
 from fundamentals import tools
 from fundamentals.mysql import convert_dictionary_to_mysql_table
 

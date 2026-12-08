@@ -12,7 +12,6 @@ import os
 import shlex
 import tempfile
 
-os.environ["TERM"] = "vt100"
 from fundamentals import tools
 from subprocess import Popen, PIPE
 import codecs

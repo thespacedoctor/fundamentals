@@ -8,12 +8,8 @@ Author
 """
 
 import contextlib
-import os
 import threading
 import time
-
-os.environ["TERM"] = "vt100"
-
 
 # HOW LONG ``terminate`` AND ``join`` MAY TAKE BEFORE THE POOL IS ABANDONED, IN SECONDS
 POOL_TEARDOWN_TIMEOUT = 2.0
