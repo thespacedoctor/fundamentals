@@ -19,6 +19,7 @@ except ImportError:
         import pyreadline3 as readline
     except ImportError:
         readline = None  # or just pass — basic input() still works
+from fundamentals.mysql._log_safety import describe_error
 from fundamentals.ssh_tunnel import close_ssh_tunnel, setup_ssh_tunnel
 
 
@@ -148,7 +149,9 @@ class database(object):
         try:
             connection.close()
         except Exception as e:
-            self.log.debug(f"could not close the database connection: {e}")
+            self.log.debug(
+                "could not close the database connection: %s" % describe_error(e)
+            )
 
     def _setup_tunnel(self, tunnelParameters):
         """

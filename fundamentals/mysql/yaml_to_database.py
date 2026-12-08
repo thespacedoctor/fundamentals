@@ -33,6 +33,11 @@ import socket
 from urllib.parse import urljoin, urlparse
 from fundamentals import tools
 from fundamentals.mysql import convert_dictionary_to_mysql_table
+from fundamentals.mysql._log_safety import (
+    describe_error,
+    escape_for_log,
+    strip_url_for_log,
+)
 
 URL_REQUEST_TIMEOUT = 10
 URL_SCHEMES_ALLOWED = ("http", "https")
@@ -103,7 +108,10 @@ def unshorten_url(url, log):
             for _ in range(MAX_REDIRECT_HOPS + 1):
                 reason = _url_rejection_reason(currentUrl)
                 if reason:
-                    log.warning("not unshortening url (%s): %s" % (reason, currentUrl))
+                    log.warning(
+                        "not unshortening url (%s): %s"
+                        % (reason, strip_url_for_log(currentUrl))
+                    )
                     return url
                 r = session.head(
                     currentUrl, allow_redirects=False, timeout=URL_REQUEST_TIMEOUT
@@ -114,10 +122,15 @@ def unshorten_url(url, log):
                 currentUrl = urljoin(currentUrl, location)
     except (requests.RequestException, socket.gaierror, ValueError) as e:
         # VALUEERROR: MALFORMED URL REJECTED BY urlparse
-        log.warning("could not unshorten url %s: %s" % (url, e))
+        log.warning(
+            "could not unshorten url %s: %s"
+            % (strip_url_for_log(url), describe_error(e))
+        )
         return url
 
-    log.warning("not unshortening url (too many redirects): %s" % (url,))
+    log.warning(
+        "not unshortening url (too many redirects): %s" % (strip_url_for_log(url),)
+    )
     return url
 
 
@@ -147,7 +160,7 @@ def main(arguments=None):
         yaml2db.add_yaml_file_content_to_database(
             filepath=pathToYaml, deleteFile=deleteFlag
         )
-        basename = os.path.basename(pathToYaml)
+        basename = escape_for_log(os.path.basename(pathToYaml))
         print("Content of %(basename)s added to database" % locals())
 
     else:
@@ -161,7 +174,7 @@ def main(arguments=None):
             deleteFiles=deleteFlag,
         )
         yaml2db.ingest()
-        print("Content of %(pathToYaml)s directory added to database" % locals())
+        print("Content of %s directory added to database" % escape_for_log(pathToYaml))
 
     return
 
@@ -302,12 +315,14 @@ class yaml_to_database(object):
         import codecs
 
         try:
-            self.log.debug("attempting to open the file %s" % (filepath,))
+            self.log.debug(
+                "attempting to open the file %s" % (escape_for_log(filepath),)
+            )
             with codecs.open(filepath, encoding="utf-8", mode="r") as readFile:
                 thisData = readFile.read()
         except IOError as e:
             message = "could not open the file %s" % (filepath,)
-            self.log.critical(message)
+            self.log.critical(escape_for_log(message))
             raise IOError(message) from e
 
         matchObject = re.finditer(
@@ -325,8 +340,8 @@ class yaml_to_database(object):
 
         if "table" not in yamlContent:
             self.log.warning(
-                "A table value is need in the yaml content to indicate which database table to add the content to: %(filepath)s"
-                % locals()
+                "A table value is need in the yaml content to indicate which database table to add the content to: %s"
+                % (escape_for_log(filepath),)
             )
             return None
 

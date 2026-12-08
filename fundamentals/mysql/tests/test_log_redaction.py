@@ -7,7 +7,11 @@ import pymysql
 import pytest
 
 from fundamentals.mysql import convert_dictionary_to_mysql_table, writequery
-from fundamentals.mysql._log_safety import escape_for_log, redact_sql_literals
+from fundamentals.mysql._log_safety import (
+    escape_for_log,
+    redact_sql_literals,
+    strip_url_for_log,
+)
 from fundamentals.mysql.sql_identifiers import (
     MYSQL_MAX_IDENTIFIER_LENGTH,
     cap_identifier,
@@ -509,3 +513,50 @@ class TestWriteQueryLogging:
         text = logged_text(caplog)
         assert SECRET not in text
         assert "INSERT INTO `t` (`a`) VALUES (?)" in text
+
+
+class TestStripUrlForLog:
+    def test_removes_the_query_string_and_userinfo(self):
+        url = "https://user:pass@example.com/a/b?token=%s" % SECRET
+
+        assert strip_url_for_log(url) == "https://example.com/a/b"
+
+    def test_keeps_scheme_host_port_and_path(self):
+        assert (
+            strip_url_for_log("http://example.com:8080/a/b.html")
+            == "http://example.com:8080/a/b.html"
+        )
+
+    def test_removes_the_fragment_and_path_parameters(self):
+        url = "http://example.com/a;jsession=%s#frag-%s" % (SECRET, SECRET)
+
+        assert SECRET not in strip_url_for_log(url)
+
+    def test_keeps_an_ipv6_host_in_brackets(self):
+        assert strip_url_for_log("http://u@[::1]:80/x?a=b") == "http://[::1]:80/x"
+
+    def test_escapes_control_characters_in_the_path(self):
+        assert "\n" not in strip_url_for_log("http://example.com/a\nERROR forged")
+
+    def test_returns_a_placeholder_when_the_url_cannot_be_parsed(self):
+        url = "http://[not-a-host/?token=%s" % SECRET
+
+        assert strip_url_for_log(url) == "<unparseable url>"
+
+    def test_converts_a_value_that_is_not_a_string(self):
+        assert strip_url_for_log(None) == "None"
+
+    def test_removes_the_userinfo_of_a_url_given_as_bytes(self):
+        url = b"https://user:pass-secret@example.com/a/b"
+
+        assert strip_url_for_log(url) == "https://example.com/a/b"
+
+    def test_returns_a_placeholder_for_a_url_with_userinfo_and_no_scheme(self):
+        url = "user:pass-secret@example.com/x"
+
+        assert strip_url_for_log(url) == "<unparseable url>"
+
+    def test_removes_path_parameters_from_every_path_segment(self):
+        url = "https://example.com/a;tok=%s/b;x=1/c" % SECRET
+
+        assert strip_url_for_log(url) == "https://example.com/a/b/c"

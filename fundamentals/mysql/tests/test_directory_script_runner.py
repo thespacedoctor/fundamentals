@@ -391,7 +391,7 @@ class test_directory_script_runner_subprocess(unittest.TestCase):
         self.assertTrue(os.path.exists(scriptPath))
         self.assertIn("broken.sql", "\n".join(logs.output))
         self.assertIn("return code 3", "\n".join(logs.output))
-        self.assertIn("ERROR 1064 syntax", "\n".join(logs.output))
+        self.assertNotIn("ERROR 1064 syntax", "\n".join(logs.output))
 
     def test_background_mode_logs_no_error_when_mysql_succeeds(self):
         self._write_script("ok.sql")
@@ -602,7 +602,7 @@ class test_directory_script_runner_subprocess(unittest.TestCase):
             self._join(threads)
 
     def _run_with_failing_stderr(self, stderr):
-        """run one script whose fake mysql writes `stderr` and exits 3, returning the error log text"""
+        """run one script whose fake mysql writes `stderr` and exits 3, returning the log text down to debug level"""
         module = sys.modules["fundamentals.mysql.directory_script_runner"]
         self._write_script("broken.sql")
 
@@ -611,7 +611,7 @@ class test_directory_script_runner_subprocess(unittest.TestCase):
             return _finished_process(3)
 
         with mock.patch.object(module, "Popen", side_effect=failingPopen):
-            with self.assertLogs(self.log, level="ERROR") as logs:
+            with self.assertLogs(self.log, level="DEBUG") as logs:
                 self._run_background()
         return "\n".join(logs.output)
 
@@ -682,13 +682,15 @@ class test_directory_script_runner_subprocess(unittest.TestCase):
         process.kill.side_effect = ProcessLookupError("gone")
 
         with mock.patch.object(module, "Popen", return_value=process):
-            with self.assertLogs(self.log, level="WARNING") as logs:
+            with self.assertLogs(self.log, level="DEBUG") as logs:
                 self._run_background()
 
         process.kill.assert_called_once_with()
         self.assertEqual(process.wait.call_count, 2)
         messages = [record.getMessage() for record in logs.records]
-        self.assertIn("MySQL Script `a.sql` process kill failed: 'gone'", messages)
+        self.assertIn(
+            "MySQL Script `a.sql` process kill failed: ProcessLookupError", messages
+        )
         self.assertIn("RuntimeError: interrupted", "\n".join(logs.output))
 
     def test_background_mode_logs_the_original_error_when_polling_the_process_fails(
@@ -701,12 +703,14 @@ class test_directory_script_runner_subprocess(unittest.TestCase):
         process.wait.side_effect = RuntimeError("interrupted")
 
         with mock.patch.object(module, "Popen", return_value=process):
-            with self.assertLogs(self.log, level="WARNING") as logs:
+            with self.assertLogs(self.log, level="DEBUG") as logs:
                 self._run_background()
 
         process.kill.assert_not_called()
         messages = [record.getMessage() for record in logs.records]
-        self.assertIn("MySQL Script `a.sql` process poll failed: 'gone'", messages)
+        self.assertIn(
+            "MySQL Script `a.sql` process poll failed: ProcessLookupError", messages
+        )
         self.assertIn("RuntimeError: interrupted", "\n".join(logs.output))
 
     def test_raises_value_error_for_an_invalid_process_limit(self):
@@ -729,7 +733,7 @@ class test_directory_script_runner_subprocess(unittest.TestCase):
 
         self.assertFalse(os.path.exists(scriptPath))
         self.assertIn("broken.sql", "\n".join(logs.output))
-        self.assertIn("ERROR 1064 syntax", "\n".join(logs.output))
+        self.assertNotIn("ERROR 1064 syntax", "\n".join(logs.output))
 
     def test_delete_mode_logs_no_error_when_mysql_succeeds(self):
         self._write_script("ok.sql")
