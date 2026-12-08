@@ -161,7 +161,9 @@ class test_tools_settings_file_choice(unittest.TestCase):
 
         settingsUsed = su.setup()[1]["marker"]
         loggerFile = loggingMock.call_args.kwargs["yaml_file"]
-        self.assertEqual(loggerFile, {"first": firstFile, "second": secondFile}[settingsUsed])
+        self.assertEqual(
+            loggerFile, {"first": firstFile, "second": secondFile}[settingsUsed]
+        )
 
 
 TUNNEL_YAML = """
@@ -321,7 +323,9 @@ class test_tools_tunnel(unittest.TestCase):
 
         with (
             mock.patch("fundamentals.ssh_tunnel.Popen"),
-            mock.patch("fundamentals.ssh_tunnel.is_unix_socket_open", return_value=False),
+            mock.patch(
+                "fundamentals.ssh_tunnel.is_unix_socket_open", return_value=False
+            ),
             mock.patch("fundamentals.ssh_tunnel.time.sleep"),
         ):
             with self.assertRaises(tunnel_error):
@@ -444,3 +448,114 @@ class test_tools_without_home_variable(unittest.TestCase):
                 written = stream.read()
 
         self.assertEqual(written, f"filename: {tmpDir}/.config/proj/proj.log\n")
+
+
+class test_tools_settings_added_message(unittest.TestCase):
+
+    @staticmethod
+    def _write_default_settings(source, destination):
+        import os
+
+        os.makedirs(os.path.dirname(destination), exist_ok=True)
+        with open(destination, "w") as stream:
+            stream.write("marker: default\n")
+
+    def _run_default_settings_creation(self, isTty, environment):
+        import io
+        import os
+        import tempfile
+        from contextlib import redirect_stdout
+        from unittest import mock
+        from fundamentals import tools
+
+        class FakeStdout(io.StringIO):
+            def isatty(self):
+                return isTty
+
+        output = FakeStdout()
+        with tempfile.TemporaryDirectory() as tmpDir:
+            tmpDir = os.path.realpath(tmpDir)
+            os.makedirs(tmpDir + "/work")
+            previousDirectory = os.getcwd()
+            os.chdir(tmpDir + "/work")
+            try:
+                with (
+                    mock.patch.dict(os.environ, {"HOME": tmpDir, **environment}),
+                    mock.patch(
+                        "fundamentals.tools.shutil.copyfile",
+                        side_effect=self._write_default_settings,
+                    ),
+                    redirect_stdout(output),
+                ):
+                    if "NO_COLOR" not in environment:
+                        os.environ.pop("NO_COLOR", None)
+                    tools(
+                        arguments={"settingsFile": None},
+                        docString="",
+                        projectName="proj",
+                        quitIfRunning=False,
+                        createLogger=False,
+                    )
+            finally:
+                os.chdir(previousDirectory)
+        return output.getvalue()
+
+    def test_shows_the_settings_path_relative_to_the_home_folder_not_the_absolute_path(
+        self,
+    ):
+        printed = self._run_default_settings_creation(False, {})
+
+        self.assertIn("'~/.config/proj/proj.yaml'", printed)
+
+    def test_shows_the_settings_path_relative_to_the_current_folder_when_it_is_below_it(
+        self,
+    ):
+        import io
+        import os
+        import tempfile
+        from contextlib import redirect_stdout
+        from unittest import mock
+        from fundamentals import tools
+
+        output = io.StringIO()
+        with tempfile.TemporaryDirectory() as tmpDir:
+            tmpDir = os.path.realpath(tmpDir)
+            previousDirectory = os.getcwd()
+            os.chdir(tmpDir)
+            try:
+                with (
+                    mock.patch.dict(os.environ, {"HOME": tmpDir}),
+                    mock.patch(
+                        "fundamentals.tools.shutil.copyfile",
+                        side_effect=self._write_default_settings,
+                    ),
+                    redirect_stdout(output),
+                ):
+                    tools(
+                        arguments={"settingsFile": None},
+                        docString="",
+                        projectName="proj",
+                        quitIfRunning=False,
+                        createLogger=False,
+                    )
+            finally:
+                os.chdir(previousDirectory)
+
+        self.assertIn("to '.config/proj/proj.yaml'.", output.getvalue())
+
+    def test_colours_the_header_like_the_rich_click_usage_heading_on_a_terminal(self):
+        printed = self._run_default_settings_creation(True, {})
+
+        self.assertTrue(
+            printed.startswith("\x1b[33mDefault settings have been added\x1b[0m")
+        )
+
+    def test_has_no_colour_codes_off_a_terminal(self):
+        printed = self._run_default_settings_creation(False, {})
+
+        self.assertNotIn("\x1b[", printed)
+
+    def test_has_no_colour_codes_when_no_color_is_set(self):
+        printed = self._run_default_settings_creation(True, {"NO_COLOR": "1"})
+
+        self.assertNotIn("\x1b[", printed)

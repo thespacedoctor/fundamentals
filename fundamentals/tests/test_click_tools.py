@@ -614,6 +614,174 @@ def test_colour_is_left_on_for_a_terminal():
     assert colourSystem == "auto"
 
 
+# SHARED COLOURS FOR THE SETTINGS MESSAGE AND THE PROGRESS BAR
+
+
+def test_header_and_progress_colours_match_the_rich_click_theme():
+    # ARRANGE
+    from fundamentals import click_tools
+
+    # ACT
+    colours = (click_tools.HEADER_COLOUR, click_tools.PROGRESS_COLOUR)
+
+    # ASSERT
+    assert colours == ("yellow", "cyan")
+
+
+def test_rich_click_is_the_version_the_colour_constants_were_checked_against():
+    # ARRANGE
+    from importlib.metadata import version
+
+    # ACT
+    installed = version("rich-click")
+
+    # ASSERT
+    assert installed == "1.9.9", (
+        "rich-click changed: recheck HEADER_COLOUR and PROGRESS_COLOUR in "
+        "fundamentals/click_tools.py against the usage heading and option colours in its default theme"
+    )
+
+
+def test_terminal_colour_keeps_the_colour_on_a_terminal():
+    # ARRANGE
+    from fundamentals.click_tools import terminal_colour
+
+    # ACT
+    with mock.patch.dict(os.environ):
+        os.environ.pop("NO_COLOR", None)
+        colour = terminal_colour("cyan", stream=_FakeStream(True))
+
+    # ASSERT
+    assert colour == "cyan"
+
+
+def test_terminal_colour_is_none_when_the_output_is_not_a_terminal():
+    # ARRANGE
+    from fundamentals.click_tools import terminal_colour
+
+    # ACT
+    with mock.patch.dict(os.environ):
+        os.environ.pop("NO_COLOR", None)
+        colour = terminal_colour("cyan", stream=_FakeStream(False))
+
+    # ASSERT
+    assert colour is None
+
+
+def test_terminal_colour_is_none_when_no_color_is_set():
+    # ARRANGE
+    from fundamentals.click_tools import terminal_colour
+
+    # ACT
+    with mock.patch.dict(os.environ, {"NO_COLOR": "1"}):
+        colour = terminal_colour("cyan", stream=_FakeStream(True))
+
+    # ASSERT
+    assert colour is None
+
+
+def test_header_text_is_yellow_on_a_terminal():
+    # ARRANGE
+    from fundamentals.click_tools import header_text
+
+    # ACT
+    with mock.patch.dict(os.environ):
+        os.environ.pop("NO_COLOR", None)
+        text = header_text("Usage:", stream=_FakeStream(True))
+
+    # ASSERT
+    assert text == "\x1b[33mUsage:\x1b[0m"
+
+
+@pytest.mark.parametrize(
+    "isTty, environment", [(False, {}), (True, {"NO_COLOR": "1"})]
+)
+def test_header_text_is_plain_off_a_terminal_or_under_no_color(isTty, environment):
+    # ARRANGE
+    from fundamentals.click_tools import header_text
+
+    # ACT
+    with mock.patch.dict(os.environ, environment):
+        if "NO_COLOR" not in environment:
+            os.environ.pop("NO_COLOR", None)
+        text = header_text("Usage:", stream=_FakeStream(isTty))
+
+    # ASSERT
+    assert text == "Usage:"
+
+
+def test_display_path_is_relative_to_the_working_folder_when_the_file_is_below_it(
+    tmp_path, monkeypatch
+):
+    # ARRANGE
+    from fundamentals.click_tools import display_path
+
+    (tmp_path / "work").mkdir()
+    monkeypatch.chdir(tmp_path / "work")
+
+    # ACT
+    shown = display_path(str(tmp_path / "work" / "sub" / "proj.yaml"))
+
+    # ASSERT
+    assert shown == os.path.join("sub", "proj.yaml")
+
+
+def test_display_path_starts_with_a_tilde_when_the_file_is_in_the_home_folder_only(
+    tmp_path, monkeypatch
+):
+    # ARRANGE
+    from fundamentals.click_tools import display_path
+
+    home = tmp_path / "home"
+    (tmp_path / "work").mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.chdir(tmp_path / "work")
+
+    # ACT
+    shown = display_path(str(home / ".config" / "proj" / "proj.yaml"))
+
+    # ASSERT
+    assert shown == os.path.join("~", ".config", "proj", "proj.yaml")
+
+
+def test_display_path_is_absolute_when_the_file_is_outside_the_working_and_home_folders(
+    tmp_path, monkeypatch
+):
+    # ARRANGE
+    from fundamentals.click_tools import display_path
+
+    (tmp_path / "work").mkdir()
+    (tmp_path / "home").mkdir()
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.chdir(tmp_path / "work")
+    elsewhere = str(tmp_path / "elsewhere" / "proj.yaml")
+
+    # ACT
+    shown = display_path(elsewhere)
+
+    # ASSERT
+    assert shown == elsewhere
+
+
+def test_display_path_treats_a_path_on_another_drive_as_not_below_the_folder(
+    tmp_path, monkeypatch
+):
+    # ARRANGE
+    from fundamentals.click_tools import display_path
+
+    monkeypatch.chdir(tmp_path)
+    elsewhere = str(tmp_path / "elsewhere" / "proj.yaml")
+
+    # ACT
+    with mock.patch(
+        "fundamentals.click_tools.os.path.commonpath", side_effect=ValueError
+    ):
+        shown = display_path(elsewhere)
+
+    # ASSERT
+    assert shown == elsewhere
+
+
 # THE DOCOPT PATH IS UNCHANGED
 
 

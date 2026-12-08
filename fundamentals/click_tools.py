@@ -24,6 +24,12 @@ OSC8_CLOSE = "\x1b]8;;\x1b\\"
 
 COMPLETION_SHELLS = ("bash", "zsh", "fish")
 
+# THE COLOURS OF RICH-CLICK 1.9.9'S DEFAULT THEME: THE `Usage:` HEADING AND THE OPTION NAMES.
+# RICH-CLICK 1.9.9 HOLDS ITS STYLES AS `FromTheme` PLACEHOLDERS, SO THEY CANNOT BE READ AT RUN TIME.
+# A TEST PINS THE RICH-CLICK VERSION: RECHECK THESE TWO WHEN IT CHANGES.
+HEADER_COLOUR = "yellow"
+PROGRESS_COLOUR = "cyan"
+
 
 def arguments_from_context(ctx: click.Context) -> dict:
     """*Return a docopt-style arguments dictionary for the click command being run*
@@ -343,6 +349,101 @@ def _is_plain_output(stream: IO | None = None) -> bool:
     stream = stream if stream is not None else sys.stdout
     isTty = hasattr(stream, "isatty") and stream.isatty()
     return not isTty or bool(os.environ.get("NO_COLOR"))
+
+
+def terminal_colour(colour: str, stream: IO | None = None) -> str | None:
+    """*Return ``colour`` when ``stream`` is a terminal that shows colour, and *None* otherwise*
+
+    The answer is *None* when the stream is not a terminal or when ``NO_COLOR`` is set, the same rule
+    ``configure_rich_click`` follows.
+
+    **Key Arguments**
+
+    - ``colour`` -- the colour name
+    - ``stream`` -- the output stream. Default *sys.stdout*.
+
+    **Return**
+
+    - ``colour`` -- the colour name, or *None* for no colour
+
+    **Usage**
+
+    ```python
+    from fundamentals.click_tools import PROGRESS_COLOUR, terminal_colour
+
+    barColour = terminal_colour(PROGRESS_COLOUR, stream=sys.stderr)
+    ```
+    """
+    return None if _is_plain_output(stream) else colour
+
+
+def header_text(text: str, stream: IO | None = None) -> str:
+    """*Return ``text`` styled like the rich-click usage heading, or plain text when colour is off*
+
+    **Key Arguments**
+
+    - ``text`` -- the heading text
+    - ``stream`` -- the stream the text is written to. Default *sys.stdout*.
+
+    **Return**
+
+    - ``text`` -- the text, in ``HEADER_COLOUR`` on a terminal and unchanged otherwise
+
+    **Usage**
+
+    ```python
+    print(header_text("Default settings have been added"))
+    ```
+    """
+    colour = terminal_colour(HEADER_COLOUR, stream)
+    return click.style(text, fg=colour) if colour else text
+
+
+def display_path(path: str) -> str:
+    """*Return a short path to show a person: relative to the current folder, then ``~``, then absolute*
+
+    A path below the current folder is shown relative to it. Otherwise a path below the home folder starts with
+    ``~``. Any other path is shown as an absolute path.
+
+    **Key Arguments**
+
+    - ``path`` -- the path to show
+
+    **Return**
+
+    - ``shown`` -- the path to print
+
+    **Usage**
+
+    ```python
+    print(display_path("/home/me/.config/proj/proj.yaml"))
+    ```
+    """
+    for base, prefix in ((os.getcwd(), ""), (os.path.expanduser("~"), "~")):
+        relative = _relative_to(path, base)
+        if relative is not None:
+            return os.path.join(prefix, relative)
+    return os.path.abspath(path)
+
+
+def _relative_to(path: str, base: str) -> str | None:
+    """*return ``path`` relative to ``base``, or None when ``path`` is not below ``base``*
+
+    The paths are compared as given first, then with symbolic links resolved, because a folder such as
+    ``/tmp`` can be a link to another folder.
+    """
+    for thisPath, thisBase in (
+        (os.path.abspath(path), os.path.abspath(base)),
+        (os.path.realpath(path), os.path.realpath(base)),
+    ):
+        try:
+            isBelow = os.path.commonpath([thisPath, thisBase]) == thisBase
+        except ValueError:
+            # PATHS ON DIFFERENT WINDOWS DRIVES HAVE NO COMMON PATH
+            continue
+        if isBelow:
+            return os.path.relpath(thisPath, thisBase)
+    return None
 
 
 def supports_hyperlinks(stream: IO | None = None) -> bool:

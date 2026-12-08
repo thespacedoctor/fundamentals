@@ -585,8 +585,10 @@ class tools(object):
                     f"could not create the settings file '{pathToSettings}': {e}"
                 )
                 raise
+            from .click_tools import display_path, header_text
+
             print(
-                f"Default settings have been added to '{pathToSettings}'. Tailor these settings before proceeding to run {self.projectName}."
+                f"{header_text('Default settings have been added')} to '{display_path(pathToSettings)}'. Tailor these settings before proceeding to run {self.projectName}."
             )
             self.arguments["settingsFile"] = pathToSettings
 
