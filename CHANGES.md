@@ -1,5 +1,6 @@
 # Release Notes
 
+* **ENHANCEMENT**: the "Default settings have been added" message shows the settings path relative to the current folder (or `~`-shortened) with a yellow header like the rich-click usage heading, and the `fmultiprocess` progress bar is cyan by default with a new `progressColour` argument; neither is coloured off a terminal or under `NO_COLOR` (DY-2681).
 * **FIXED**: `tools` no longer crashes at start-up on Windows, where `HOME` is not set: the settings and log paths use `os.path.expanduser("~")` (DY-2686).
 
 ## v3.1.0 - December 4, 2026

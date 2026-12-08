@@ -210,6 +210,7 @@ def fmultiprocess(
     turnOffMP=False,
     progressBar=False,
     mute=False,
+    progressColour=None,
     **kwargs,
 ):
     """multiprocess pool
@@ -224,6 +225,7 @@ def fmultiprocess(
     - ``turnOffMP`` -- turn off multiprocessing. Useful for profiling and debugging. Default **False**
     - ``progressBar`` -- add a progress bar
     - ``mute`` -- mute terminal output from child processes
+    - ``progressColour`` -- the colour of the progress bar, as a name tqdm accepts. Default *None*, which gives cyan. The bar has no colour when the output is not a terminal or ``NO_COLOR`` is set.
 
 
     **Return**
@@ -333,8 +335,12 @@ def fmultiprocess(
             futureArray = p.map_async(thisFunction, inputArray, chunksize=chunksize)
             if progressBar:
                 import tqdm
+                from .click_tools import PROGRESS_COLOUR, terminal_colour
 
-                with tqdm.tqdm(total=len(inputArray)) as pbar:
+                barColour = terminal_colour(
+                    progressColour or PROGRESS_COLOUR, stream=sys.stderr
+                )
+                with tqdm.tqdm(total=len(inputArray), colour=barColour) as pbar:
                     while not futureArray.ready():
                         current_time = time.time()
                         if current_time > start_time + timeout:
