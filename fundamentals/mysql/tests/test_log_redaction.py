@@ -546,6 +546,17 @@ class TestStripUrlForLog:
     def test_converts_a_value_that_is_not_a_string(self):
         assert strip_url_for_log(None) == "None"
 
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "http://user:%s%%40example.com/x" % SECRET,
+            "http://user%%3A%s%%40example.com/x" % SECRET,
+            "http://user:%s/x" % SECRET,
+        ],
+    )
+    def test_returns_a_placeholder_when_the_authority_hides_userinfo(self, url):
+        assert strip_url_for_log(url) == "<unparseable url>"
+
     def test_removes_the_userinfo_of_a_url_given_as_bytes(self):
         url = b"https://user:pass-secret@example.com/a/b"
 
