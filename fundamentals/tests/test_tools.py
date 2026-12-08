@@ -391,3 +391,56 @@ class test_tools_settings_files(unittest.TestCase):
     def test_does_not_swallow_errors_that_are_not_oserrors(self):
         with self.assertRaises(ValueError):
             self._create_default_settings(ValueError("not an os error"))
+
+
+class test_tools_without_home_variable(unittest.TestCase):
+
+    def _create_default_settings_without_home(self, tmpDir):
+        import os
+        from unittest import mock
+        from fundamentals import tools
+
+        with open(tmpDir + "/default_settings.yaml", "w") as stream:
+            stream.write("filename: /Users/Dave/.config/proj/proj.log\n")
+        os.makedirs(tmpDir + "/.config/proj")
+        callerFrame = (None, tmpDir + "/caller.py")
+        previousDirectory = os.getcwd()
+        os.chdir(tmpDir)
+        try:
+            with (
+                mock.patch.dict(os.environ),
+                mock.patch("os.path.expanduser", return_value=tmpDir),
+                mock.patch("fundamentals.tools.inspect.stack") as stackMock,
+            ):
+                os.environ.pop("HOME", None)
+                os.environ.pop("USERPROFILE", None)
+                stackMock.return_value = [None, callerFrame]
+                tools(
+                    arguments={"settingsFile": None},
+                    docString="",
+                    projectName="proj",
+                    quitIfRunning=False,
+                    createLogger=False,
+                )
+        finally:
+            os.chdir(previousDirectory)
+
+    def test_creates_default_settings_under_user_home_when_home_is_unset(self):
+        import os
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmpDir:
+            self._create_default_settings_without_home(tmpDir)
+
+            self.assertTrue(os.path.exists(tmpDir + "/.config/proj/proj.yaml"))
+
+    def test_replaces_template_home_with_user_home_when_home_is_unset(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmpDir:
+            self._create_default_settings_without_home(tmpDir)
+
+            with open(tmpDir + "/.config/proj/proj.yaml") as stream:
+                written = stream.read()
+
+        self.assertEqual(written, f"filename: {tmpDir}/.config/proj/proj.log\n")
